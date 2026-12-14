@@ -1,0 +1,6 @@
+{
+  "name": "hearth-status",
+  "version": "0.1.0",
+  "description": "Customizable terminal status line for Codex sessions.",
+  "mcpServers": "./.mcp.json"
+}

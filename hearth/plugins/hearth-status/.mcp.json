@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "hearth-status": {
+      "command": "bun",
+      "env_vars": ["HEARTH_STATUS_FIELDS"],
+      "args": ["--no-env-file", "./server.ts"],
+      "cwd": "."
+    }
+  }
+}
