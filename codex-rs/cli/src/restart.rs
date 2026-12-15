@@ -58,6 +58,19 @@ pub(super) fn flags(cli: &TuiCli) -> Vec<OsString> {
 // The fork launcher resolves current before exec. Resolve it again on restart,
 // but never redirect a development binary or look up a command on PATH.
 fn executable(running: &Path, home: Option<&Path>) -> PathBuf {
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA")
+        && let Ok(root) = PathBuf::from(local)
+            .join("Programs/CodexFork")
+            .canonicalize()
+        && let Ok(exe) = running.canonicalize()
+        && exe.ancestors().nth(3) == Some(root.as_path())
+        && let Ok(active) = root.join("bin/codex.exe").canonicalize()
+        && active.ancestors().nth(3) == Some(root.as_path())
+        && active.is_file()
+    {
+        return active;
+    }
     let Some(home) = home else {
         return running.to_owned();
     };

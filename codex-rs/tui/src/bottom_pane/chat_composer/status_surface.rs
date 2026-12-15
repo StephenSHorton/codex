@@ -137,9 +137,15 @@ impl ChatComposer {
         }
         // A plugin can contribute the only content on this row.
         let badge = self.terminal_plugin_badge(bounds.width);
-        let badge_rows = u16::from(badge.is_some() && bounds.height > 0);
+        let mut badge_rows = u16::from(badge.is_some() && bounds.height > 0);
         if let Some(badge) = badge {
             bounds.width = bounds.width.saturating_sub(badge.width() as u16 + 2);
+        }
+        if let Some(label) = crate::fork_update::label(bounds.width) {
+            badge_rows = u16::from(bounds.height > 0);
+            bounds.width = bounds
+                .width
+                .saturating_sub(label.chars().count() as u16 + 2);
         }
         self.with_status_surface_content(focus, |status| {
             status
@@ -212,6 +218,15 @@ impl ChatComposer {
             }
             self.footer.terminal_plugin_area.set(Some(slot));
             ratatui::widgets::Widget::render(badge, slot, buf);
+            area.width = area.width.saturating_sub(width + 2);
+        }
+        if !area.is_empty()
+            && let Some(label) = crate::fork_update::label(area.width)
+        {
+            let line = Line::from(label.cyan());
+            let width = line.width() as u16;
+            let slot = Rect::new(area.right() - width, area.bottom() - 1, width, 1);
+            ratatui::widgets::Widget::render(line, slot, buf);
             area.width = area.width.saturating_sub(width + 2);
         }
         self.footer.status_line_area.set(area);

@@ -282,6 +282,7 @@ pub use update_action::DaemonUpdateSource;
 pub use update_action::UpdateAction;
 #[cfg(not(debug_assertions))]
 pub use update_action::get_update_action;
+mod fork_update;
 mod update_prompt;
 mod update_versions;
 mod updates;
@@ -1315,6 +1316,7 @@ async fn run_ratatui_app(
         prev_hook(info);
     }));
     let (mut tui, mut terminal_restore_guard, mut startup_draft) = startup_draft.into_parts();
+    fork_update::start(tui.frame_requester());
 
     #[cfg(not(debug_assertions))]
     {
