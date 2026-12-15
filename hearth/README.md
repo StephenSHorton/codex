@@ -76,7 +76,11 @@ This optional status line provider uses local Codex fields. It does not connect 
 
 Use a Hearth build with personal Codex notifications for both the helper and its MCP server. Check that `hearth lead install codex --wake` is available. Follow `docs/codex.md` there. The command `hearth lead install codex --wake` prints a replacement entry for the personal Hearth server. Avoid registering duplicate copies. Restart the terminal session and ask Codex to call Hearth status. Leave the terminal open.
 
-The helper uses the stock queue to start a turn in a loaded thread. An automatic turn may consume model usage. Incoming text is fetched through the inbox tool. An already queued turn can still run after a pause. There is no Claude typed-turn verification or automatic restart of closed sessions.
+The helper uses the stock queue to start a turn in a loaded thread. An automatic turn may consume model usage. Incoming text is fetched through the inbox tool. An already queued turn can still run after a pause. Closed terminals stay closed.
+
+The matching macOS helper checks the installed fork's process over a separate local socket. A one-use receipt matches a personal session and a newly admitted turn from the composer. The helper limits typed permission to calls from that turn. Startup prompts, automatic wakes, steering and replay cannot establish it. A confirmed panel action is limited to the displayed tool and arguments. The helper recognizes the current and previous installed packages. Use the app if the local proof is unavailable.
+
+Use `/hearth waiting` or `/hearth cards` to filter the panel, `/hearth name NAME` to rename the Hearth session, `/hearth reconnect` to retry status, `/hearth carry-on` to list stops, and `/hearth fire` to open the local watch view. Live plan steps sync to Hearth. Completed wake turns report delivery IDs and available token usage.
 
 ## Reproduce the local test
 

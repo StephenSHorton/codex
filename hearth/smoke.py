@@ -6,6 +6,7 @@ import os
 import pty
 import re
 import select
+import shutil
 import struct
 import subprocess
 import sys
@@ -116,6 +117,9 @@ with (
     work = root / "fixture-work"
     work.mkdir()
     (root / "temp").mkdir()
+    native = root / ".local/share/hearth-codex/current/bin/codex"
+    native.parent.mkdir(parents=True)
+    native.symlink_to(Path(shutil.which("codex")).resolve())
     (work / ".git").mkdir()
     env = {
         "HOME": str(root),
@@ -265,6 +269,21 @@ status_line_provider = {{ server="hearth-status", tool="hearth_statusline" }}
             5,
         )
         print("Custom status line loaded")
+        turns = [
+            json.loads(line)
+            for line in (root / "helper/turns").read_text().splitlines()
+        ]
+        started = [
+            r["payload"]["turn_id"]
+            for r in map(json.loads, files[0].read_text().splitlines())
+            if r.get("payload", {}).get("type") == "task_started"
+        ]
+        wait_for(lambda: (root / "helper/finished").exists(), 6)
+        assert json.loads((root / "helper/finished").read_text()) == [
+            "22222222-2222-4222-8222-222222222222"
+        ]
+        print("Automatic wake ended on its original delivery")
+        assert len(turns) == 2 and turns == [[t, "untyped"] for t in started]
     finally:
         if child.poll() is None:
             stop_owned(child, "codex")

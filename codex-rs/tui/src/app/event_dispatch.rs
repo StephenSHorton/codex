@@ -2100,6 +2100,20 @@ impl App {
                         .on_plugin_enabled_set(cwd, plugin_id, enabled, result);
                 }
             }
+            AppEvent::HearthWatch => {
+                if let Some(home) = std::env::home_dir() {
+                    let result = tui.with_restored(tui::TerminalHandoff::KeepScreen, || async {
+                        tokio::process::Command::new(home.join(".local/bin/hearth"))
+                            .arg("watch")
+                            .status()
+                            .await
+                    }).await;
+                    if !result.is_ok_and(|s| s.success()) {
+                        self.chat_widget.add_error_message("Hearth watch could not run.".into());
+                    }
+                    tui.frame_requester().schedule_frame();
+                }
+            }
             AppEvent::Hearth(id, action) => {
                 if self.chat_widget.thread_id() == Some(id) {
                     self.chat_widget.hearth_event(id, action, app_server.request_handle());

@@ -9,6 +9,18 @@ use crate::app_server_session::user_message_submission::TurnStartSettings;
 use crate::app_server_session::user_message_submission::UserMessageAdmission;
 use crate::app_server_session::user_message_submission::UserMessageSubmissionFailure;
 
+#[cfg(any(unix, test))]
+fn direct_hearth_input(
+    intent: CloudSubmissionIntent,
+    trigger: &str,
+    admission: &UserMessageAdmission,
+    active: Option<&str>,
+) -> bool {
+    intent == CloudSubmissionIntent::StartOrSteer
+        && trigger == "user"
+        && matches!(admission,UserMessageAdmission::StartResponse(id) if !id.is_empty() && Some(id.as_str())==active)
+}
+
 pub(super) async fn try_submit_user_turn(
     app: &mut App,
     app_server: &mut AppServerSession,
@@ -73,6 +85,25 @@ pub(super) async fn try_submit_user_turn(
             start_settings,
         )
         .await;
+    // Only DirectEnter produces StartOrSteer locally. Never promote a steer of
+    // an existing automatic turn, queued work, a startup argument, or a replay.
+    #[cfg(unix)]
+    if app.root_thread_id() == Some(thread_id)
+        && app.active_thread_id() == Some(thread_id)
+        && app.chat_widget.thread_id() == Some(thread_id)
+        && let Ok((admission, _)) = &result
+        && direct_hearth_input(
+            *cloud_submission,
+            turn_trigger,
+            admission,
+            active.as_deref(),
+        )
+        && let Some(turn) = active.as_deref()
+    {
+        app.chat_widget
+            .hearth_admitted(thread_id, turn, app_server.request_handle())
+            .await;
+    }
     // A lost response can still mean the server accepted the paths. Only leave
     // copies registered for cleanup when we know the turn was not admitted.
     if !matches!(
@@ -322,5 +353,47 @@ fn turn_start_settings(
         approval_policy: turn_approval_policy,
         approvals_reviewer: turn_approvals_reviewer,
         permissions: permissions_override,
+    }
+}
+
+#[cfg(test)]
+mod hearth_input_tests {
+    use super::*;
+    #[test]
+    fn only_enter_that_starts_a_new_turn_counts() {
+        use CloudSubmissionIntent::*;
+        use UserMessageAdmission::*;
+        let start = StartResponse("new".to_string());
+        assert!(direct_hearth_input(
+            StartOrSteer,
+            "user",
+            &start,
+            Some("new")
+        ));
+        assert!(!direct_hearth_input(
+            StartIfIdle,
+            "user",
+            &start,
+            Some("new")
+        ));
+        assert!(!direct_hearth_input(
+            StartOrSteer,
+            "user",
+            &Steered("wake".into()),
+            Some("wake")
+        ));
+        assert!(!direct_hearth_input(
+            StartOrSteer,
+            "user",
+            &start,
+            Some("old")
+        ));
+        assert!(!direct_hearth_input(StartOrSteer, "user", &Duplicate, None));
+        assert!(!direct_hearth_input(
+            StartOrSteer,
+            "schedule",
+            &start,
+            Some("new")
+        ));
     }
 }

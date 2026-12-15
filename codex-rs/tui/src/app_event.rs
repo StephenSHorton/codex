@@ -1461,6 +1461,7 @@ pub(crate) enum AppEvent {
 
     // An attached background thread can already have completed MCP startup.
     Hearth(ThreadId, crate::chatwidget::hearth::Event),
+    HearthWatch,
     CheckHearthConnection(ThreadId),
     HearthConnected(ThreadId),
 

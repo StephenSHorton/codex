@@ -166,9 +166,15 @@ impl Badge {
 pub(super) struct State {
     badge: Badge,
     timer: Option<Uuid>,
+    #[cfg(unix)]
+    input: Option<(String, tokio::net::UnixStream)>,
     serial: u64,
     recent: Rows,
+    read_inbox: bool,
     data: Dashboard,
+    usage: Option<(String, i64, i64)>,
+    section: String,
+    notes: std::sync::Arc<tokio::sync::Mutex<()>>,
 }
 #[derive(Default, Debug)]
 pub(crate) struct Dashboard {
@@ -201,6 +207,15 @@ async fn call(
     tool: &str,
     args: Value,
 ) -> Result<Rows, String> {
+    call_with_origin(handle, id, tool, args, None).await
+}
+async fn call_with_origin(
+    handle: &AppServerRequestHandle,
+    id: ThreadId,
+    tool: &str,
+    args: Value,
+    meta: Option<Value>,
+) -> Result<Rows, String> {
     let request = ClientRequest::McpServerToolCall {
         request_id: RequestId::String(format!("hearth-{}", Uuid::new_v4())),
         params: McpServerToolCallParams {
@@ -209,7 +224,7 @@ async fn call(
             environment_id: None,
             tool: tool.into(),
             arguments: Some(args),
-            meta: None,
+            meta,
         },
     };
     let response: McpServerToolCallResponse =
@@ -227,6 +242,104 @@ async fn call(
     }
     Ok(rows)
 }
+// The helper checks the connecting process through the kernel. A random, single-use
+// receipt links that socket to this thread's personal MCP session. Neither the
+// prompt nor a model-generated tool argument participates in this exchange.
+#[cfg(unix)]
+async fn witness(
+    path: &std::path::Path,
+    id: ThreadId,
+    turn: &str,
+    action: Option<&Action>,
+) -> Option<(tokio::net::UnixStream, Value)> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    tokio::time::timeout(Duration::from_millis(800), async {
+        let ticket = Uuid::new_v4().to_string();
+        let mut stream = tokio::net::UnixStream::connect(path).await.ok()?;
+        let mut req =
+            json!({"kind":"codex-enter","ticket":ticket,"thread":id.to_string(),"turn":turn});
+        if let Some(a) = action {
+            req["panel"] = json!({"tool":a.tool,"args":a.args});
+        }
+        stream.write_all(format!("{req}\n").as_bytes()).await.ok()?;
+        let mut line = String::new();
+        BufReader::new(&mut stream)
+            .read_line(&mut line)
+            .await
+            .ok()?;
+        if serde_json::from_str::<Value>(&line).ok()?["ok"] != true {
+            return None;
+        }
+        Some((stream, json!({"hearthReceipt":ticket})))
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+impl ChatWidget {
+    #[cfg(unix)]
+    fn hearth_socket(&self) -> Option<std::path::PathBuf> {
+        let server = self.config.mcp_servers.get().get("hearth")?;
+        let codex_config::McpServerTransportConfig::Stdio { env: Some(env), .. } =
+            &server.transport
+        else {
+            return None;
+        };
+        if !server.enabled
+            || env.get("HEARTH_CLIENT")?.as_str() != "codex"
+            || !env.contains_key("HEARTH_CODEX_BIN")
+        {
+            return None;
+        }
+        let fallback = std::env::home_dir()?.join(".hearth");
+        let home = env
+            .get("HEARTH_HOME")
+            .map(std::path::Path::new)
+            .unwrap_or(&fallback);
+        home.is_absolute().then(|| home.join("helper.sock"))
+    }
+
+    #[cfg(unix)]
+    pub(crate) async fn hearth_admitted(
+        &mut self,
+        id: ThreadId,
+        turn: &str,
+        h: AppServerRequestHandle,
+    ) {
+        self.hearth.input = None;
+        let Some(path) = self.hearth_socket() else {
+            return;
+        };
+        let Some((line, meta)) = witness(&path, id, turn, None).await else {
+            return;
+        };
+        self.hearth.input = Some((turn.to_string(), line));
+        tokio::spawn(async move {
+            let _ = call_with_origin(&h, id, "waiting", json!({"count":true}), Some(meta)).await;
+        });
+    }
+    pub(super) fn hearth_turn_started(&mut self, turn: &str) {
+        let before = self.token_usage();
+        self.hearth.usage = Some((turn.into(), before.input_tokens, before.output_tokens));
+    }
+    pub(super) fn hearth_finished(&mut self, turn: &str, ms: Option<i64>) {
+        let after = self.token_usage();
+        let usage=self.hearth.usage.take().filter(|(t,_,_)|t==turn).map(|(_,i,o)| {
+            let input=after.input_tokens.saturating_sub(i).max(0);
+            let output=after.output_tokens.saturating_sub(o).max(0);
+            json!({"turn":turn,"tokens_in":input,"tokens_out":output,"ms":ms.unwrap_or(0).max(0)})
+        });
+        if std::mem::take(&mut self.hearth.read_inbox) {
+            self.hearth_note("native/finished", json!({"turn":turn,"usage":usage}));
+        }
+        #[cfg(unix)]
+        if self.hearth.input.as_ref().is_some_and(|(t, _)| t == turn) {
+            self.hearth.input = None;
+        }
+    }
+}
+
 impl Dashboard {
     async fn load(h: &AppServerRequestHandle, id: ThreadId) -> Self {
         let (s, w, m, c) = tokio::join!(
@@ -290,6 +403,7 @@ impl ChatWidget {
                     && !messages.is_empty()
                 {
                     self.hearth.badge.pulse = Some(Instant::now());
+                    self.hearth.read_inbox = true;
                     self.hearth.recent.extend(messages.iter().cloned());
                     let n = self.hearth.recent.len().saturating_sub(5);
                     self.hearth.recent.drain(..n);
@@ -306,7 +420,91 @@ impl ChatWidget {
                 .send(AppEvent::Hearth(id, Event::Refresh(false)));
         }
     }
+    pub(super) fn hearth_note(&self, tool: &'static str, args: Value) {
+        if self.hearth.timer.is_some()
+            && let Some(id) = self.thread_id()
+        {
+            self.app_event_tx.send(AppEvent::Hearth(
+                id,
+                Event::Execute(Action {
+                    tool,
+                    args,
+                    label: String::new(),
+                    input: None,
+                }),
+            ));
+        }
+    }
+
+    pub(super) fn hearth_command(&mut self, args: &str) {
+        let Some(id) = self.thread_id() else { return };
+        let (verb, rest) = args.split_once(char::is_whitespace).unwrap_or((args, ""));
+        let rest = rest.trim();
+        match verb {
+            "fire" => self.app_event_tx.send(AppEvent::HearthWatch),
+            "open" | "waiting" | "cards" | "reconnect" => {
+                if verb == "reconnect" {
+                    self.hearth.timer = None;
+                    self.app_event_tx.send(AppEvent::CheckHearthConnection(id));
+                    self.set_hearth_connection(true);
+                }
+                self.hearth.section = verb.into();
+                self.show_hearth();
+            }
+            "name" if rest.is_empty() => self.open_hearth(),
+            "name" => self.hearth_confirm(
+                id,
+                Action {
+                    label: format!("Name this session {rest}"),
+                    tool: "native/name",
+                    args: json!({"name":rest}),
+                    input: None,
+                },
+            ),
+            "carry-on" => {
+                let (mut what, mut target) =
+                    rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+                if what.is_empty() {
+                    what = "list";
+                }
+                if what.contains('#') && target.is_empty() {
+                    target = what;
+                    what = "card";
+                }
+                let target = target.trim();
+                if !match what {
+                    "list" | "leads" | "all" => target.is_empty(),
+                    "card" | "team" | "project" => !target.is_empty() && target.len() <= 120,
+                    "runaway" => target.len() <= 120,
+                    _ => false,
+                } {
+                    self.add_error_message("Use /hearth carry-on [list | card REF | project NAME | team TAG | all | leads | runaway]".into());
+                    return;
+                }
+                let a = Action {
+                    label: format!("Carry on {what} {target}"),
+                    tool: "native/carry",
+                    args: json!({"what":what,"target":target}),
+                    input: None,
+                };
+                if what == "list" {
+                    self.app_event_tx
+                        .send(AppEvent::Hearth(id, Event::Execute(a)))
+                } else {
+                    self.hearth_confirm(id, a)
+                }
+            }
+            _ => self.add_error_message(
+                "Use /hearth [open | waiting | cards | name NAME | reconnect | carry-on | fire]"
+                    .into(),
+            ),
+        }
+    }
     pub(super) fn open_hearth(&mut self) {
+        self.hearth.section.clear();
+        self.show_hearth();
+    }
+    fn show_hearth(&mut self) {
         self.hearth.badge.rose = false;
         self.paint_hearth();
         let panel = self.hearth_panel(true);
@@ -371,13 +569,60 @@ impl ChatWidget {
             Event::Detail(kind, row) => self.hearth_detail(id, &kind, &row),
             Event::Confirm(action) => self.hearth_confirm(id, action),
             Event::Execute(action) => {
-                self.bottom_pane.dismiss_active_view_if_id(DETAIL);
+                let background = action.label.is_empty();
+                if !background {
+                    self.bottom_pane.dismiss_active_view_if_id(DETAIL);
+                }
+                let notes = self.hearth.notes.clone();
+                #[cfg(unix)]
+                let socket = self.hearth_socket();
                 tokio::spawn(async move {
-                    let result = call(&h, id, action.tool, action.args).await;
+                    let _guard = notes.lock().await;
+                    #[cfg(unix)]
+                    let proof = if let Some(path) = socket {
+                        witness(&path, id, &Uuid::new_v4().to_string(), Some(&action)).await
+                    } else {
+                        None
+                    };
+                    #[cfg(unix)]
+                    let meta = proof.as_ref().map(|(_, m)| m.clone());
+                    #[cfg(not(unix))]
+                    let meta = None;
+                    let result = if action.tool.starts_with("native/") {
+                        if meta.is_none() {
+                            Err("The local Hearth helper could not verify this terminal.".into())
+                        } else {
+                            call_with_origin(&h, id, "waiting", json!({"count":true}), meta)
+                                .await
+                                .and_then(|v| {
+                                    if v.iter().any(|r| r["native"] == true) {
+                                        Ok(v)
+                                    } else {
+                                        Err("This Hearth session needs to reconnect.".into())
+                                    }
+                                })
+                        }
+                    } else {
+                        call_with_origin(&h, id, action.tool, action.args, meta).await
+                    };
+                    if background {
+                        if let Err(error) = result {
+                            tracing::warn!("Hearth sync failed: {error}");
+                        }
+                        return;
+                    }
                     tx.send(AppEvent::Hearth(id, Event::Done(result)));
                 });
             }
             Event::Done(result) => {
+                if let Ok(rows) = &result
+                    && let Some(msg) = rows
+                        .iter()
+                        .map(|v| field(v, &["waiting", "confirm", "text"]))
+                        .find(|v| !v.is_empty())
+                {
+                    self.add_info_message(msg, None);
+                }
                 if let Err(error) = result {
                     self.add_error_message(error);
                 } else {
@@ -579,6 +824,9 @@ impl ChatWidget {
             b.name.as_str()
         };
         let mut subtitle = vec![name.to_string()];
+        if self.hearth.section == "waiting" || self.hearth.section == "cards" {
+            subtitle.push(self.hearth.section.clone());
+        }
         if let Some(n) = b.count {
             subtitle.push(format!("{n} waiting"))
         }
@@ -604,7 +852,15 @@ impl ChatWidget {
                 "Check Hearth now".into(),
                 || Event::Refresh(true),
             ));
-            if b.name.is_empty() {
+            if !b.name.is_empty() {
+                items.push(action(
+                    id,
+                    "Rename in Hearth",
+                    "native/name",
+                    json!({}),
+                    Some("Session name"),
+                ));
+            } else {
                 items.push(action(
                     id,
                     "Take a name",
@@ -614,6 +870,11 @@ impl ChatWidget {
                 ));
             }
             let mut rows = |label: &'static str, rows: &[Value]| {
+                if (self.hearth.section == "cards" && label != "Card")
+                    || (self.hearth.section == "waiting" && label == "Card")
+                {
+                    return;
+                }
                 for row in rows {
                     let title = field(
                         row,
@@ -732,7 +993,7 @@ impl ChatWidget {
                     }
                     let mut a = a.clone();
                     match a.tool {
-                        "take_name" => a.args["name"] = json!(words),
+                        "take_name" | "native/name" => a.args["name"] = json!(words),
                         "answer" => a.args["words"] = json!(words),
                         _ => {
                             let key = if a.args["action"] == "add_comment" {
@@ -820,5 +1081,56 @@ mod tests {
                 .any(|item| item.name.contains("First"))
         );
         assert!(moves(id, "Message", &row).is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn native_receipt_crosses_real_helper_socket() -> anyhow::Result<()> {
+        let Some(helper) = std::env::var_os("HEARTH_TEST_CHECKOUT") else {
+            return Ok(());
+        };
+        let dir = tempfile::Builder::new()
+            .prefix("hearth-test-")
+            .tempdir_in("/tmp")?;
+        let bin = dir.path().join(".local/share/hearth-codex/current/bin");
+        std::fs::create_dir_all(&bin)?;
+        std::os::unix::fs::symlink(std::env::current_exe()?, bin.join("codex"))?;
+        let mut child = tokio::process::Command::new("bun")
+            .current_dir(helper)
+            .env("HOME", dir.path())
+            .env("HEARTH_HOME", dir.path())
+            .arg("apps/helper/test/fixtures/codex-native.ts")
+            .spawn()?;
+        let socket = dir.path().join("helper.sock");
+        for _ in 0..200 {
+            if socket.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let id = ThreadId::new();
+        let turn = Uuid::new_v4().to_string();
+        let (line, meta) = witness(&socket, id, &turn, None)
+            .await
+            .expect("verified native process");
+        std::fs::write(
+            dir.path().join("meta"),
+            json!({"thread":id.to_string(),"turn":turn,"receipt":meta["hearthReceipt"]})
+                .to_string(),
+        )?;
+        for _ in 0..200 {
+            if dir.path().join("ok").exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        drop(line);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(8), child.wait())
+                .await??
+                .success()
+        );
+        assert!(dir.path().join("ok").exists());
+        Ok(())
     }
 }

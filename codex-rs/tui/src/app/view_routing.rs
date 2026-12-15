@@ -364,7 +364,8 @@ impl ThreadView {
                 return;
             }
             // Accepted editor work keeps its order until this same editor returns.
-            AppEvent::Hearth(_, _)
+            AppEvent::HearthWatch
+            | AppEvent::Hearth(_, _)
             | AppEvent::CheckHearthConnection(_)
             | AppEvent::HearthConnected(_)
             | AppEvent::FetchMcpInventory { .. }

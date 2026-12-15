@@ -185,6 +185,7 @@ impl SlashCommand {
                 | SlashCommand::Model
                 | SlashCommand::Permissions
                 | SlashCommand::Title
+                | SlashCommand::Hearth
                 | SlashCommand::Statusline
                 | SlashCommand::Rename
                 | SlashCommand::New

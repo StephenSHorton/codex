@@ -171,6 +171,7 @@ impl ChatWidget {
                     self.anchor_realtime_transcripts_before_turn(&notification.turn.id);
                 }
                 if replay_kind.is_none() {
+                    self.hearth_turn_started(&notification.turn.id);
                     self.clear_misalignment_for_new_turn(
                         &notification.turn.id,
                         MisalignmentTurnSource::ServerNotification,
@@ -272,6 +273,25 @@ impl ChatWidget {
                 self.on_turn_diff(notification.diff)
             }
             ServerNotification::TurnPlanUpdated(notification) => {
+                if !from_replay
+                    && self
+                        .thread_id()
+                        .is_some_and(|id| id.to_string() == notification.thread_id)
+                {
+                    let plan: Vec<_> = notification
+                        .plan
+                        .iter()
+                        .map(|s| {
+                            let status = match s.status {
+                                TurnPlanStepStatus::Pending => "pending",
+                                TurnPlanStepStatus::InProgress => "in_progress",
+                                TurnPlanStepStatus::Completed => "completed",
+                            };
+                            serde_json::json!({"text":s.step,"status":status})
+                        })
+                        .collect();
+                    self.hearth_note("native/plan", serde_json::json!({"plan":plan}));
+                }
                 self.on_plan_update(UpdatePlanArgs {
                     explanation: notification.explanation,
                     plan: notification
@@ -535,6 +555,9 @@ impl ChatWidget {
         notification: TurnCompletedNotification,
         replay_kind: Option<ReplayKind>,
     ) {
+        if replay_kind.is_none() && notification.turn.status != TurnStatus::InProgress {
+            self.hearth_finished(&notification.turn.id, notification.turn.duration_ms);
+        }
         if replay_kind.is_none()
             && notification.turn.status != TurnStatus::InProgress
             && self.turn_lifecycle.admitted_turn_id.as_deref()

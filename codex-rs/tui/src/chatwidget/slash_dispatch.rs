@@ -896,6 +896,9 @@ impl ChatWidget {
                 self.handle_terminal_title_command_args(trimmed);
                 self.app_event_tx.send(AppEvent::SettingsSelectionClosed);
             }
+            SlashCommand::Hearth if source == SlashCommandDispatchSource::Live => {
+                self.hearth_command(trimmed)
+            }
             SlashCommand::Statusline => {
                 self.handle_status_line_command_args(trimmed);
                 self.app_event_tx.send(AppEvent::SettingsSelectionClosed);

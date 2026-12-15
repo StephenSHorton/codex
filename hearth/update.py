@@ -132,6 +132,7 @@ def build(repo, root, sha):
     rust = repo / "codex-rs"
     env = v8_env(repo, root / "v8")
     # Use only this dedicated checkout's Cargo outputs. Local edits stay separate.
+    env["HEARTH_TEST_CHECKOUT"] = str(HELPER)
     env["CARGO_TARGET_DIR"] = str(root / "update-target")
     cargo = ["cargo"]
     vendor = root / "v8-source.toml"
@@ -168,6 +169,7 @@ def build(repo, root, sha):
         "--",
         "status_surface::tests",
         "slash_command::tests",
+        "hearth_input_tests",
         "hearth_badge_click",
         "chatwidget::hearth::tests",
         "footer_selection_defers_warning",
