@@ -57,9 +57,12 @@ impl App {
         match action {
             RegionAction::Click(mouse) => {
                 let thread_view = self.thread_views.current_mut();
-                thread_view
-                    .chat_widget
-                    .handle_warning_event(&TuiEvent::Mouse(mouse), &thread_view.transcript_cells);
+                let event = TuiEvent::Mouse(mouse);
+                if !thread_view.chat_widget.handle_hearth_click(&event) {
+                    thread_view
+                        .chat_widget
+                        .handle_warning_event(&event, &thread_view.transcript_cells);
+                }
             }
             RegionAction::Selection(action) => {
                 let view = self.thread_views.current_mut();

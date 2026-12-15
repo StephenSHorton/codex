@@ -30,7 +30,7 @@ export PATH="$PWD/target/hearth-package/bin:$PATH"
 codex --version
 ```
 
-Configure the personal Hearth server as described below. Keep your usual fields selected in `/statusline`. When the local `hearth` MCP server reports ready, the fork shows 🔥 Hearth at the right edge of the status line. Narrow terminals show just the flame. The badge indicates MCP startup succeeded. It does not verify sign-in, unread counts or notification delivery.
+Configure the personal Hearth server as described below. Keep your usual fields selected in `/statusline`. When the local `hearth` MCP server reports ready, the fork shows ⛩ Hearth at the right edge of the status line. Narrow terminals show just the gate. In terminals with mouse support, click the gate or label to open a menu for Home and Talk on app.hearth.cards. Press Esc to return to the draft. The badge indicates MCP startup succeeded. It does not verify sign-in, unread counts or notification delivery.
 
 If you previously selected the plugin and want the built-in fields again, remove only `status_line_provider` from `[tui]` and restart the CLI. You can use either layout with the native badge.
 

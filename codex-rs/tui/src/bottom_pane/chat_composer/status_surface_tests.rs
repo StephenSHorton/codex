@@ -1322,7 +1322,7 @@ fn hearth_badge_reserves_the_bottom_right_only_when_ready() {
         composer.set_hearth_ready(true);
         composer.render_status_surface(area, &mut buf, options);
         let painted = frame(&buf);
-        assert_eq!(painted.contains("🔥"), width >= 8);
+        assert_eq!(painted.contains("⛩"), width >= 8);
         assert_eq!(painted.contains("Hearth"), width >= 40);
         if width >= 40 {
             assert_eq!(buf[(width - 1, 1)].symbol(), "h");
@@ -1332,6 +1332,7 @@ fn hearth_badge_reserves_the_bottom_right_only_when_ready() {
         let mut buf = Buffer::empty(area);
         composer.render_status_surface(area, &mut buf, options);
         assert_eq!(composer.status_line_area(), area);
-        assert!(!frame(&buf).contains("🔥"));
+        assert_eq!(composer.hearth_area(), None);
+        assert!(!frame(&buf).contains("⛩"));
     }
 }

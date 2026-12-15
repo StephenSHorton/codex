@@ -2938,6 +2938,10 @@ impl BottomPane {
         }
     }
 
+    pub(crate) fn hearth_area(&self) -> Option<ratatui::layout::Rect> {
+        self.composer.hearth_area()
+    }
+
     pub(crate) fn set_hearth_ready(&mut self, ready: bool) {
         if self.composer.set_hearth_ready(ready) {
             self.request_redraw();

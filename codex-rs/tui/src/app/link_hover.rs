@@ -94,6 +94,12 @@ impl App {
         if !ordinary_input {
             return None;
         }
+        if !passive
+            && mouse.modifiers.is_empty()
+            && let Some(area) = self.chat_widget.hearth_at(point)
+        {
+            return Some(area);
+        }
         if self.chat_widget.status_line_area().contains(point)
             || ((passive || !self.transcript_view.is_select_mode())
                 && self.transcript_link_at(mouse).is_some())

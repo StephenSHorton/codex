@@ -8,6 +8,7 @@ use super::*;
 use crate::bottom_pane::StatusLine;
 use crate::bottom_pane::terminal_title_setup;
 use crate::status::thread_cost_micros;
+use crate::tui::TuiEvent;
 
 impl ChatWidget {
     /// Update the status indicator header and details.
@@ -82,6 +83,55 @@ impl ChatWidget {
             StatusDetailsCapitalization::CapitalizeFirst,
             STATUS_DETAILS_DEFAULT_MAX_LINES,
         )
+    }
+
+    pub(crate) fn hearth_at(
+        &self,
+        point: ratatui::layout::Position,
+    ) -> Option<ratatui::layout::Rect> {
+        self.bottom_pane
+            .hearth_area()
+            .filter(|area| area.contains(point))
+    }
+
+    pub(crate) fn handle_hearth_click(&mut self, event: &TuiEvent) -> bool {
+        let TuiEvent::Mouse(mouse) = event else {
+            return false;
+        };
+        if mouse.kind != crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
+            || !mouse.modifiers.is_empty()
+            || !self.no_modal_or_popup_active()
+            || self.hearth_at((mouse.column, mouse.row).into()).is_none()
+        {
+            return false;
+        }
+        let items = [
+            ("Home", "Open your dashboard", "https://app.hearth.cards/"),
+            (
+                "Talk",
+                "Open conversations and channels",
+                "https://app.hearth.cards/talk",
+            ),
+        ]
+        .into_iter()
+        .map(|(name, description, url)| SelectionItem {
+            name: name.into(),
+            description: Some(description.into()),
+            actions: vec![Box::new(move |tx| {
+                tx.send(AppEvent::OpenUrlInBrowser { url: url.into() })
+            })],
+            dismiss_on_select: true,
+            ..Default::default()
+        })
+        .collect();
+        self.show_selection_view(SelectionViewParams {
+            title: Some("⛩ Hearth".into()),
+            subtitle: Some("Open app.hearth.cards in your browser".into()),
+            items,
+            footer_hint: Some(standard_popup_hint_line()),
+            ..SelectionViewParams::picker()
+        });
+        true
     }
 
     pub(crate) fn status_line_area(&self) -> ratatui::layout::Rect {
