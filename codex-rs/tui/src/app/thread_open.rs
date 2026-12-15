@@ -75,7 +75,7 @@ impl ThreadOpenState {
             archived_thread::show_read_only_thread(app, thread_id, reason);
             if reason == ReadOnlyThread::ExternalWriter {
                 app.app_event_tx
-                    .send(AppEvent::CheckWriterRelease(thread_id, 60));
+                    .send(AppEvent::WaitForWriter(thread_id));
             }
         } else {
             self.prepare_widget(&mut app.chat_widget);

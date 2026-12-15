@@ -121,6 +121,34 @@ pub(super) fn show_cached_read_only_thread(app: &mut App, thread_id: ThreadId) {
     app.chat_widget.show_read_only_thread(reason);
 }
 
+pub(super) fn can_wait(app: &App, server: &AppServerSession, id: ThreadId) -> bool {
+    server.uses_embedded_app_server()
+        && app.current_displayed_thread_id() == Some(id)
+        && app.root_thread_id() == Some(id)
+        && app.chat_widget.is_external_writer_view()
+        && !app.chat_widget.fork_in_progress
+}
+
+/// Stock servers normally keep an idle thread for sixty seconds after the last
+/// client disconnects. Continue while the same locked view is displayed, even
+/// when the original turn or the server's cleanup takes longer than that.
+pub(super) fn check_writer(app: &App, id: ThreadId, token: uuid::Uuid) {
+    let path = app
+        .config
+        .codex_home
+        .join("thread-writer-locks")
+        .join(format!("{id}.lock"));
+    let tx = app.app_event_tx.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let available = tokio::task::spawn_blocking(move || writer_released(path.as_path()))
+            .await
+            .ok()
+            .flatten();
+        tx.send(AppEvent::WriterChecked(id, token, available));
+    });
+}
+
 /// Advisory only. Normal resume must still acquire the exclusive writer lock.
 /// Never remove a lock or interrupt another client to take ownership.
 pub(super) fn writer_released(path: &std::path::Path) -> Option<bool> {

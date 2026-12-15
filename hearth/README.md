@@ -42,7 +42,7 @@ Click the badge or type `/hearth` to view messages, waiting items and cards. Sel
 
 ## Local resumes and client version
 
-With Completion Guard configured, the interactive fork runs its own embedded server. The stock daemon can keep a conversation open briefly after the original window closes. For the first minute on a locked root conversation, the fork checks once a second for the writer to release it. It follows the normal resume path while the same locked view is still displayed. The original writer keeps control until it releases the lock. You can also press R to retry or F to fork.
+With Completion Guard configured, the interactive fork runs its own embedded server. The stock daemon normally keeps an idle conversation for a minute after its last client disconnects. The fork checks once a second while the locked root conversation is displayed, including after that minute. It follows the normal resume path while the same locked view is still displayed. The original writer keeps control until it releases the lock. You can also press R to retry or F to fork.
 
 The updater follows OpenAI main on every check, including commits after the latest release. It uses the newest eligible Rust tag (including alphas) to label the build when the tag or the base of its release commit is in upstream main. A new tag can trigger a version update even when main has not moved. If tag discovery fails, main keeps updating with the existing version. Codex uses the numeric version when fetching the model catalog. The updater verifies the packaged version before switching builds. Use `codex-fork status` for the exact commits.
 
@@ -101,6 +101,8 @@ Use Python 3 on macOS, Bun, Codex CLI and a sibling Hearth checkout with depende
 ```sh
 (cd ../hearth/apps/helper && bun run build && cd plugin/hearth-codex && bun test tests)
 python3 hearth/smoke.py ../hearth
+# Include a writer that takes longer than a minute to release the thread.
+python3 hearth/smoke.py ../hearth --long-handoff
 ```
 
 The test installs the plugin in a temporary home and starts the real CLI in a pseudo-terminal. A loopback scripted model calls Hearth status. A local socket fixture uses the Hearth session and wake implementations with simulated server replies. After the first turn finishes, a single synthetic mention should trigger a second turn in the same thread. The test checks the message arrived as tool output, the fixture recorded a read and the footer displays the matching thread ID. It needs no personal account, live tasks or cloud model.

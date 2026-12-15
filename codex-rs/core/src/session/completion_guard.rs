@@ -105,11 +105,22 @@ impl State {
         }
     }
 }
-pub(super) fn restore(s: &Session, t: &TurnContext, items: &mut Vec<RolloutItem>) {
+/// Return the prefix length after stripping internal checkpoints. Any synthesized
+/// child boundaries after that prefix must still be persisted on a referenced fork.
+pub(super) fn restore(
+    s: &Session,
+    t: &TurnContext,
+    items: &mut Vec<RolloutItem>,
+    inherited: usize,
+) -> usize {
+    let mut retained_prefix = 0;
+    let mut index = 0;
     let st = state(s, t);
     let mut messages = std::collections::BTreeMap::new();
     let mut saved = None;
     items.retain(|i| {
+        let parent_item = index < inherited;
+        index += 1;
         if let Some(EventMsg::ItemCompleted(e)) = i.event_msg()
             && let TurnItem::UserMessage(m) = &e.item
         {
@@ -124,6 +135,7 @@ pub(super) fn restore(s: &Session, t: &TurnContext, items: &mut Vec<RolloutItem>
             }
             return false;
         }
+        retained_prefix += usize::from(parent_item);
         true
     });
     if let Some(mut l) = saved {
@@ -165,6 +177,7 @@ pub(super) fn restore(s: &Session, t: &TurnContext, items: &mut Vec<RolloutItem>
         *st.data.lock().unwrap() = l;
         st.refresh();
     }
+    retained_prefix
 }
 pub(super) async fn accept(s: &Session, t: &TurnContext, m: &UserMessageItem) {
     let st = state(s, t);

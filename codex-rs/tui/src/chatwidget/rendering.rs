@@ -117,12 +117,15 @@ impl BlockedThreadNotice<'_> {
                 ));
                 lines
             }
-            BlockedThreadView::ReadOnly(reason) => Self::read_only_card_lines(reason, width),
+            BlockedThreadView::ReadOnly(reason) => self.read_only_card_lines(reason, width),
         }
     }
 
-    fn read_only_card_lines(reason: ReadOnlyThread, width: u16) -> Vec<Line<'static>> {
+    fn read_only_card_lines(&self, reason: ReadOnlyThread, width: u16) -> Vec<Line<'static>> {
         let (prefix, title, indent) = match reason {
+            ReadOnlyThread::ExternalWriter if self.widget.writer_wait.is_some() => {
+                ("🔒  ", "Waiting to resume this conversation", "    ")
+            }
             ReadOnlyThread::ExternalWriter => {
                 ("🔒  ", "This conversation is open in another app", "    ")
             }
@@ -144,8 +147,15 @@ impl BlockedThreadNotice<'_> {
         } else {
             lines.push(retry);
         }
+        let message = if reason == ReadOnlyThread::ExternalWriter
+            && self.widget.writer_wait.is_some()
+        {
+            "After you close the other session, Codex may take a minute to release it. Retrying automatically."
+        } else {
+            reason.message()
+        };
         lines.extend(word_wrap_lines(
-            &[Line::from(reason.message().dim())],
+            &[Line::from(message.dim())],
             RtOptions::new(usize::from(width))
                 .initial_indent(indent.into())
                 .subsequent_indent(indent.into()),

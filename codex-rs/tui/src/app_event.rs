@@ -900,7 +900,8 @@ pub(crate) enum AppEvent {
     ResumeUnarchivedThread(ThreadId),
 
     /// Recheck an idle daemon's writer lock while the same local thread is displayed.
-    CheckWriterRelease(ThreadId, u8),
+    WaitForWriter(ThreadId),
+    WriterChecked(ThreadId, uuid::Uuid, Option<bool>),
 
     /// Focus a Command Center conversation while its Cloud subscription prepares.
     FocusCloudTask(CloudTaskFocus),

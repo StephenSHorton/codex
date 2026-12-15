@@ -454,10 +454,15 @@ status_line_provider = {{ server="hearth-status", tool="hearth_statusline" }}
         os.close(slave)
         try:
             if probe == "handoff":
-                wait_for(lambda: b"open in another app" in screen, 60)
+                wait_for(lambda: b"Retrying automatically" in screen, 60)
                 # Hold the writer through at least one unsuccessful check.
                 start = time.monotonic()
-                wait_for(lambda start=start: time.monotonic() > start + 1.5)
+                # The stock daemon normally waits 60 seconds after disconnect.
+                delay = 65 if "--long-handoff" in sys.argv[2:] else 1.5
+                wait_for(
+                    lambda start=start, delay=delay: time.monotonic() > start + delay,
+                    delay + 5,
+                )
                 assert len(calls) == initial_calls
                 fcntl.flock(writer, fcntl.LOCK_UN)
 

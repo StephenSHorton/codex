@@ -2021,7 +2021,7 @@ impl Session {
             InitialHistory::Resumed(resumed_history) => {
                 let turn_context = self.new_default_turn().await;
                 let mut rollout_items = Arc::unwrap_or_clone(resumed_history.history);
-                completion_guard::restore(self, &turn_context, &mut rollout_items);
+                completion_guard::restore(self, &turn_context, &mut rollout_items, 0);
                 if matches!(
                     rollout_items
                         .iter()
@@ -2093,7 +2093,13 @@ impl Session {
             }
             InitialHistory::Forked(mut rollout_items) => {
                 let turn_context = self.new_default_turn().await;
-                completion_guard::restore(self, &turn_context, &mut rollout_items);
+                let inherited = match &self.fork_persistence {
+                    ForkPersistence::Referenced { inherited_item_count, .. } => *inherited_item_count,
+                    ForkPersistence::Copied | ForkPersistence::CopiedDeferred => 0,
+                };
+                let retained_prefix = completion_guard::restore(
+                    self, &turn_context, &mut rollout_items, inherited,
+                );
                 for record in &mut rollout_items {
                     if let RolloutItem::ResponseItem(envelope) = record {
                         self.assign_missing_response_item_id(&mut envelope.item);
@@ -2114,13 +2120,10 @@ impl Session {
                 let thread_settings_applied =
                     RolloutItem::EventMsg(thread_settings::applied_event(self).await);
                 match &self.fork_persistence {
-                    ForkPersistence::Referenced {
-                        inherited_item_count,
-                        ..
-                    } => {
+                    ForkPersistence::Referenced { .. } => {
                         // Ancestor records remain behind history_base; only effective child
                         // settings and boundaries synthesized by snapshot processing are local.
-                        rollout_items.drain(..*inherited_item_count);
+                        rollout_items.drain(..retained_prefix);
                         rollout_items.insert(0, thread_settings_applied);
                     }
                     ForkPersistence::Copied | ForkPersistence::CopiedDeferred

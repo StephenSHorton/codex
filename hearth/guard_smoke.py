@@ -4,6 +4,7 @@ The scripted Responses peer charges nothing. All token counts are fixture data.
 
 import json
 import os
+import queue
 import signal
 import subprocess
 import tempfile
@@ -325,6 +326,75 @@ trust_level = "trusted"
     print(
         "Guard passed: 2 reviews, 1 continuation, 200 input / 40 output fixture tokens, no paid calls"
     )
+
+    # Exercise the same referenced-history path as F on a locked thread.
+    parent_id = json.loads(history.splitlines()[0])["payload"]["id"]
+    requests = [
+        {
+            "id": 1,
+            "method": "initialize",
+            "params": {"clientInfo": {"name": "fork_test", "version": "1.0.0"}},
+        },
+        {"method": "initialized", "params": {}},
+        {
+            "id": 2,
+            "method": "thread/fork",
+            "params": {"threadId": parent_id, "cwd": str(work)},
+        },
+    ]
+    with subprocess.Popen(
+        ["codex", "app-server", "--listen", "stdio://"],
+        cwd=work,
+        env=env,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=None,
+        text=True,
+    ) as app:
+        replies = queue.Queue()
+
+        def read_replies():
+            for line in app.stdout:
+                replies.put(json.loads(line))
+            replies.put(None)
+
+        threading.Thread(target=read_replies, daemon=True).start()
+        try:
+            for request in requests:
+                app.stdin.write(json.dumps(request) + "\n")
+                app.stdin.flush()
+                if "id" not in request:
+                    continue
+                while (reply := replies.get(timeout=15)) is not None:
+                    if reply.get("id") == request["id"]:
+                        assert "error" not in reply, reply.get("error")
+                        break
+                else:
+                    raise AssertionError(
+                        "app-server exited during " + request["method"]
+                    )
+            child = reply["result"]["thread"]
+            assert child["id"] != parent_id and child["forkedFromId"] == parent_id, (
+                child.keys()
+            )
+            app.stdin.close()
+            app.wait(timeout=15)
+            assert app.returncode == 0
+        finally:
+            if app.poll() is None:
+                rows = subprocess.check_output(
+                    ["ps", "-axww", "-o", "pid=,ppid=,uid=,comm="], text=True
+                )
+                if any(
+                    row.split()[:3]
+                    == [str(app.pid), str(os.getpid()), str(os.getuid())]
+                    and "codex" in row
+                    for row in rows.splitlines()
+                ):
+                    app.kill()
+                    app.wait(timeout=5)
+    assert len(calls) == 6
+    print("Checkpointed thread forked without a crash or extra model call", flush=True)
 
     def run(case, prompt, expected, count, tid=None):
         global scenario

@@ -87,6 +87,7 @@ impl ChatWidget {
         self.cancel_image_submission();
         self.blocks_direct_input = true;
         self.read_only_thread = Some(reason);
+        self.writer_wait = None;
         self.input_queue.suppress_queue_autosend = true;
         self.set_initial_user_message_submit_suppressed(/*suppressed*/ true);
         if let Some(message) = self.initial_user_message.take() {
