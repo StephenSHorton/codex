@@ -1,12 +1,18 @@
-//! One native terminal contribution per local CLI process. Only activated from
+//! Native terminal contributions registered once per local CLI process. Only activated from
 //! an enabled, installed plugin with its own service and renderer registrations.
 use serde::Deserialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::RwLock;
 #[derive(Debug, Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Extension {
+    #[serde(skip)]
+    pub id: usize,
+    #[serde(skip)]
+    pub panel: String,
+    #[serde(skip)]
+    pub detail: String,
     pub version: u8,
     pub command: String,
     pub description: String,
@@ -27,6 +33,8 @@ pub struct Extension {
     pub plan: String,
     pub finished: String,
     pub usage: String,
+    /// Opt in to native terminal origin metadata and turn close notifications.
+    pub terminal_context: bool,
     pub automatic_prefix: String,
     pub receipt_field: String,
     pub socket: Option<PathBuf>,
@@ -35,18 +43,27 @@ pub struct Extension {
     pub watch: Vec<String>,
     pub links: Vec<[String; 2]>,
 }
-static ACTIVE: OnceLock<Extension> = OnceLock::new();
-pub fn active() -> Option<&'static Extension> {
-    ACTIVE.get()
+// Registrations live for the process. Events and picker callbacks retain a
+// stable index even if another thread loads additional plugins later.
+static ACTIVE: RwLock<Vec<&'static Extension>> = RwLock::new(Vec::new());
+pub fn all() -> Vec<&'static Extension> {
+    ACTIVE.read().unwrap_or_else(|e| e.into_inner()).clone()
+}
+pub fn get(id: usize) -> Option<&'static Extension> {
+    ACTIVE
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(id)
+        .copied()
+}
+pub fn by_server(server: &str) -> Option<&'static Extension> {
+    all().into_iter().find(|p| p.server == server)
 }
 pub fn register(root: &Path, owned: impl Fn(&str) -> bool) {
-    if active().is_some() {
-        return;
-    }
     let Ok(bytes) = std::fs::read(root.join(".codex-plugin/terminal.json")) else {
         return;
     };
-    let Ok(e) = serde_json::from_slice::<Extension>(&bytes) else {
+    let Ok(mut e) = serde_json::from_slice::<Extension>(&bytes) else {
         return;
     };
     if e.version != 1
@@ -62,8 +79,18 @@ pub fn register(root: &Path, owned: impl Fn(&str) -> bool) {
     {
         return;
     }
-    let _ = ACTIVE.set(e);
-}
-pub fn server() -> &'static str {
-    active().map_or("", |p| &p.server)
+    let mut plugins = ACTIVE.write().unwrap_or_else(|e| e.into_inner());
+    if plugins.iter().any(|p| {
+        p.command == e.command
+            || p.server == e.server
+            || p.renderer == e.server
+            || p.server == e.renderer
+            || p.renderer == e.renderer
+    }) {
+        return;
+    }
+    e.id = plugins.len();
+    e.panel = format!("terminal_plugin-dashboard-{}", e.command);
+    e.detail = format!("terminal_plugin-detail-{}", e.command);
+    plugins.push(Box::leak(Box::new(e)));
 }

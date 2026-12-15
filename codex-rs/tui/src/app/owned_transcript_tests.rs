@@ -2898,7 +2898,7 @@ async fn terminal_plugin_badge_click_opens_panel_and_preserves_draft() -> Result
     tui.set_owned_screen(true)?;
     let size = tui.terminal.size()?;
     app.chat_widget.set_status_line(Some("model".into()));
-    app.chat_widget.terminal_plugin_connected_on_attach();
+    app.chat_widget.terminal_plugin_connected_on_attach(0);
     app.chat_widget
         .apply_external_edit("draft stays here".into());
     let draft = app.chat_widget.capture_thread_input_state();

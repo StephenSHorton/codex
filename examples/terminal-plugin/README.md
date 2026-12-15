@@ -12,7 +12,7 @@ codex plugin add orbit@terminal-examples
 codex
 ```
 
-Use a separate profile directory (`CODEX_HOME`) if another plugin already supplies a terminal view. The host displays one terminal plugin at a time. The footer should show **Atlas · 3 satellites**. Enter `/orbit passes` to open the dashboard. The plugin's `fleet` tool supplies the count, `passes` supplies the dashboard rows, and `render` formats the results. Calling `signals` returns a simulated incoming transmission and refreshes the badge.
+Orbit can run alongside another terminal plugin. The isolated smoke test installs a second copy with distinct names and exercises both dashboards. The footer should show **Atlas · 3 satellites**. Enter `/orbit passes` to open the dashboard. The plugin's `fleet` tool supplies the count, `passes` supplies the dashboard rows, and `render` formats the results. Calling `signals` returns a simulated incoming transmission and refreshes the badge.
 
 For the optional thread status line, merge these keys into the corresponding sections in that profile's `config.toml` and restart.
 

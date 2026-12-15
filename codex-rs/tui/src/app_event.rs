@@ -1464,10 +1464,10 @@ pub(crate) enum AppEvent {
     PluginInstallAuthAbandon,
 
     // An attached background thread can already have completed MCP startup.
-    TerminalPlugin(ThreadId, crate::chatwidget::terminal_plugin::Event),
-    TerminalPluginWatch,
+    TerminalPlugin(ThreadId, usize, crate::chatwidget::terminal_plugin::Event),
+    TerminalPluginWatch(usize),
     CheckTerminalPluginConnection(ThreadId),
-    TerminalPluginConnected(ThreadId),
+    TerminalPluginConnected(ThreadId, usize),
 
     /// Fetch MCP inventory via app-server RPCs and render it into history.
     FetchMcpInventory {

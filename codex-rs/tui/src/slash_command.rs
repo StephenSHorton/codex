@@ -66,7 +66,7 @@ pub enum SlashCommand {
     Usage,
     DebugConfig,
     Title,
-    TerminalPlugin,
+    TerminalPlugin(usize),
     Statusline,
     Theme,
     #[strum(to_string = "pets", serialize = "pet")]
@@ -132,8 +132,8 @@ impl SlashCommand {
             SlashCommand::Usage => "view account usage or use a usage limit reset",
             SlashCommand::DebugConfig => "show config layers and requirement sources for debugging",
             SlashCommand::Title => "configure which items appear in the terminal title",
-            SlashCommand::TerminalPlugin => {
-                codex_config::terminal_plugin::active().map_or("", |p| &p.description)
+            SlashCommand::TerminalPlugin(id) => {
+                codex_config::terminal_plugin::get(id).map_or("", |p| &p.description)
             }
             SlashCommand::Statusline => "configure which items appear in the status line",
             SlashCommand::Theme => "choose a syntax highlighting theme",
@@ -178,8 +178,8 @@ impl SlashCommand {
     /// Command string without the leading '/'. Provided for compatibility with
     /// existing code that expects a method named `command()`.
     pub fn command(self) -> &'static str {
-        if self == Self::TerminalPlugin
-            && let Some(p) = codex_config::terminal_plugin::active()
+        if let Self::TerminalPlugin(id) = self
+            && let Some(p) = codex_config::terminal_plugin::get(id)
         {
             return &p.command;
         }
@@ -194,7 +194,7 @@ impl SlashCommand {
                 | SlashCommand::Model
                 | SlashCommand::Permissions
                 | SlashCommand::Title
-                | SlashCommand::TerminalPlugin
+                | SlashCommand::TerminalPlugin(_)
                 | SlashCommand::Statusline
                 | SlashCommand::Rename
                 | SlashCommand::New
@@ -335,7 +335,7 @@ impl SlashCommand {
             | SlashCommand::Apps
             | SlashCommand::Plugins
             | SlashCommand::Title
-            | SlashCommand::TerminalPlugin
+            | SlashCommand::TerminalPlugin(_)
             | SlashCommand::Statusline
             | SlashCommand::AutoReview
             | SlashCommand::Feedback
@@ -354,7 +354,7 @@ impl SlashCommand {
 
     fn is_visible(self) -> bool {
         match self {
-            SlashCommand::TerminalPlugin => codex_config::terminal_plugin::active().is_some(),
+            SlashCommand::TerminalPlugin(id) => codex_config::terminal_plugin::get(id).is_some(),
             SlashCommand::Copy => !cfg!(target_os = "android"),
             SlashCommand::App => cfg!(any(target_os = "macos", target_os = "windows")),
             SlashCommand::Voice => true,
@@ -367,6 +367,14 @@ impl SlashCommand {
 /// Return all built-in commands in a Vec paired with their command string.
 pub fn built_in_slash_commands() -> Vec<(&'static str, SlashCommand)> {
     SlashCommand::iter()
+        .flat_map(|command| match command {
+            SlashCommand::TerminalPlugin(_) => codex_config::terminal_plugin::all()
+                .into_iter()
+                .filter(|p| p.command.parse::<SlashCommand>().is_err())
+                .map(|p| SlashCommand::TerminalPlugin(p.id))
+                .collect(),
+            other => vec![other],
+        })
         .filter(|command| command.is_visible())
         .map(|c| (c.command(), c))
         .collect()

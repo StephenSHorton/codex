@@ -79,48 +79,48 @@ impl App {
         app_server: &AppServerSession,
         id: ThreadId,
     ) {
-        let Some(ext) = codex_config::terminal_plugin::active() else {
-            return;
-        };
-        let handle = app_server.request_handle();
-        let tx = self.chat_widget.event_sender().clone();
-        tokio::spawn(async move {
-            // An unfiltered inventory can report NotStarted from the catalog even
-            // while an attached thread has an active connection. Ask that thread directly.
-            let request = ClientRequest::McpServerStatusList {
-                request_id: RequestId::String(format!("terminal_plugin-status-{}", Uuid::new_v4())),
-                params: ListMcpServerStatusParams {
-                    thread_id: Some(id.to_string()),
-                    server_name: Some(ext.server.clone()),
-                    detail: Some(McpServerStatusDetail::ToolsAndAuthOnly),
-                    connector_id: None,
-                    environment_id: None,
-                    cursor: None,
-                    limit: None,
-                },
-            };
-            let Ok(response): Result<ListMcpServerStatusResponse, _> =
-                handle.request_typed(request).await
-            else {
-                return;
-            };
-            if response.data.iter().any(|row| {
-                row.name == ext.server
-                    && row
-                        .environment_id
-                        .as_deref()
-                        .is_none_or(|env| env == "local")
-                    && match row.runtime_status {
-                        Some(status) => {
-                            status
-                                == codex_app_server_protocol::McpServerConnectionStatus::Connected
+        for ext in codex_config::terminal_plugin::all() {
+            let handle = app_server.request_handle();
+            let tx = self.chat_widget.event_sender().clone();
+            tokio::spawn(async move {
+                // An unfiltered inventory can report NotStarted from the catalog even
+                // while an attached thread has an active connection. Ask that thread directly.
+                let request = ClientRequest::McpServerStatusList {
+                    request_id: RequestId::String(format!(
+                        "terminal_plugin-status-{}",
+                        Uuid::new_v4()
+                    )),
+                    params: ListMcpServerStatusParams {
+                        thread_id: Some(id.to_string()),
+                        server_name: Some(ext.server.clone()),
+                        detail: Some(McpServerStatusDetail::ToolsAndAuthOnly),
+                        connector_id: None,
+                        environment_id: None,
+                        cursor: None,
+                        limit: None,
+                    },
+                };
+                let Ok(response): Result<ListMcpServerStatusResponse, _> =
+                    handle.request_typed(request).await
+                else {
+                    return;
+                };
+                if response.data.iter().any(|row| {
+                    row.name == ext.server
+                        && row
+                            .environment_id
+                            .as_deref()
+                            .is_none_or(|env| env == "local")
+                        && match row.runtime_status {
+                            Some(status) => status
+                                == codex_app_server_protocol::McpServerConnectionStatus::Connected,
+                            None => row.tools.contains_key(&ext.poll),
                         }
-                        None => row.tools.contains_key(&ext.poll),
-                    }
-            }) {
-                tx.send(AppEvent::TerminalPluginConnected(id));
-            }
-        });
+                }) {
+                    tx.send(AppEvent::TerminalPluginConnected(id, ext.id));
+                }
+            });
+        }
     }
 
     pub(super) fn fetch_mcp_inventory(

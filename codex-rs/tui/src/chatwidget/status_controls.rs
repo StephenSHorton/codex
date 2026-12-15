@@ -107,7 +107,13 @@ impl ChatWidget {
         {
             return false;
         }
-        self.open_terminal_plugin();
+        let Some(key) = self.bottom_pane.terminal_plugin_area().and_then(|area| {
+            self.bottom_pane
+                .terminal_hit(mouse.column.saturating_sub(area.x))
+        }) else {
+            return false;
+        };
+        self.open_terminal_plugin(key);
         true
     }
 

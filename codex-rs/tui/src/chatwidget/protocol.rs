@@ -290,8 +290,8 @@ impl ChatWidget {
                             serde_json::json!({"text":s.step,"status":status})
                         })
                         .collect();
-                    if let Some(p) = codex_config::terminal_plugin::active() {
-                        self.terminal_plugin_note(&p.plan, serde_json::json!({"plan":plan}));
+                    for p in codex_config::terminal_plugin::all() {
+                        self.terminal_plugin_note(p.id, &p.plan, serde_json::json!({"plan":plan}));
                     }
                 }
                 self.on_plan_update(UpdatePlanArgs {

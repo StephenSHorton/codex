@@ -364,10 +364,10 @@ impl ThreadView {
                 return;
             }
             // Accepted editor work keeps its order until this same editor returns.
-            AppEvent::TerminalPluginWatch
-            | AppEvent::TerminalPlugin(_, _)
+            AppEvent::TerminalPluginWatch(_)
+            | AppEvent::TerminalPlugin(_, _, _)
             | AppEvent::CheckTerminalPluginConnection(_)
-            | AppEvent::TerminalPluginConnected(_)
+            | AppEvent::TerminalPluginConnected(_, _)
             | AppEvent::FetchMcpInventory { .. }
             | AppEvent::McpInventoryLoaded { .. }
             | AppEvent::CheckPlugins { .. }

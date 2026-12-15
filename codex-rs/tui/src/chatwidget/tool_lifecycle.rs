@@ -244,13 +244,14 @@ impl ChatWidget {
         else {
             return;
         };
-        if invocation.server == codex_config::terminal_plugin::server()
+        if let Some(plugin) = codex_config::terminal_plugin::by_server(&invocation.server)
             && invocation
                 .environment_id
                 .as_deref()
                 .is_none_or(|env| env == "local")
         {
             self.terminal_plugin_tool_finished(
+                plugin.id,
                 &invocation.tool,
                 result
                     .as_ref()

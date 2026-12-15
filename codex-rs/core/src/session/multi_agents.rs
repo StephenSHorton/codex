@@ -190,7 +190,7 @@ impl Ultracode {
                 };
                 codex_utils_string::ultracode_ranges(text).next().is_some()
                     && !(trigger == Some("queue")
-                        && codex_config::terminal_plugin::active().is_some_and(|plugin| {
+                        && codex_config::terminal_plugin::all().iter().any(|plugin| {
                             !plugin.automatic_prefix.is_empty()
                                 && text.starts_with(&plugin.automatic_prefix)
                         }))

@@ -161,10 +161,13 @@ pub(crate) fn is_goal_prompt(text: &str) -> bool {
 pub(crate) fn builtin_command_name(name: &str) -> Option<SlashCommand> {
     SlashCommand::from_str(name)
         .ok()
-        .filter(|c| *c != SlashCommand::TerminalPlugin)
+        .filter(|c| !matches!(c, SlashCommand::TerminalPlugin(_)))
         .or_else(|| {
-            if codex_config::terminal_plugin::active().is_some_and(|p| p.command == name) {
-                return Some(SlashCommand::TerminalPlugin);
+            if let Some(plugin) = codex_config::terminal_plugin::all()
+                .iter()
+                .find(|p| p.command == name)
+            {
+                return Some(SlashCommand::TerminalPlugin(plugin.id));
             }
 
             let repeated_os = name.strip_prefix('g')?.strip_suffix("al")?;

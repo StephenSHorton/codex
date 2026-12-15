@@ -2128,8 +2128,8 @@ impl App {
                         .on_plugin_enabled_set(cwd, plugin_id, enabled, result);
                 }
             }
-            AppEvent::TerminalPluginWatch => {
-                if let Some((bin,args)) = codex_config::terminal_plugin::active().and_then(|p|p.watch.split_first()) {
+            AppEvent::TerminalPluginWatch(key) => {
+                if let Some((bin,args)) = codex_config::terminal_plugin::get(key).and_then(|p|p.watch.split_first()) {
                     let result = tui.with_restored(tui::TerminalHandoff::KeepScreen, || async {
                         tokio::process::Command::new(bin)
                             .args(args)
@@ -2142,9 +2142,9 @@ impl App {
                     tui.frame_requester().schedule_frame();
                 }
             }
-            AppEvent::TerminalPlugin(id, action) => {
+            AppEvent::TerminalPlugin(id, key, action) => {
                 if self.chat_widget.thread_id() == Some(id) {
-                    self.chat_widget.terminal_plugin_event(id, action, app_server.request_handle());
+                    self.chat_widget.terminal_plugin_event(key, id, action, app_server.request_handle());
                 }
             }
             AppEvent::CheckTerminalPluginConnection(id) => {
@@ -2152,9 +2152,9 @@ impl App {
                     self.check_terminal_plugin_connection(app_server, id);
                 }
             }
-            AppEvent::TerminalPluginConnected(id) => {
+            AppEvent::TerminalPluginConnected(id,key) => {
                 if self.chat_widget.thread_id() == Some(id) {
-                    self.chat_widget.terminal_plugin_connected_on_attach();
+                    self.chat_widget.terminal_plugin_connected_on_attach(key);
                 }
             }
             AppEvent::FetchMcpInventory { detail, thread_id } => {

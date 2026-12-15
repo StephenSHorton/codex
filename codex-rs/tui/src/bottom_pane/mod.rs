@@ -2938,13 +2938,16 @@ impl BottomPane {
         }
     }
 
+    pub(crate) fn terminal_hit(&self, offset: u16) -> Option<usize> {
+        self.composer.terminal_hit(offset)
+    }
     pub(crate) fn terminal_plugin_area(&self) -> Option<ratatui::layout::Rect> {
         self.composer.terminal_plugin_area()
     }
 
     pub(crate) fn set_terminal_plugin_badge(
         &mut self,
-        badge: crate::chatwidget::terminal_plugin::Badge,
+        badge: crate::chatwidget::terminal_plugin::Badges,
     ) {
         self.composer.set_terminal_plugin_badge(badge);
         self.request_redraw();

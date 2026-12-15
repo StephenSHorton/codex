@@ -53,6 +53,13 @@ impl ChatComposer {
         true
     }
 
+    pub(crate) fn terminal_hit(&self, offset: u16) -> Option<usize> {
+        self.footer
+            .terminal_hits
+            .borrow()
+            .iter()
+            .find_map(|(key, start, end)| (*start <= offset && offset < *end).then_some(*key))
+    }
     pub(crate) fn terminal_plugin_area(&self) -> Option<Rect> {
         self.footer
             .terminal_plugin_area
@@ -71,12 +78,12 @@ impl ChatComposer {
         if !self.footer.terminal_plugin_ready || width < 8 {
             return None;
         }
-        Some(self.footer.terminal_plugin_badge.line(width))
+        Some(self.footer.terminal_plugin_badge.layout(width).0)
     }
 
     pub(crate) fn set_terminal_plugin_badge(
         &mut self,
-        badge: crate::chatwidget::terminal_plugin::Badge,
+        badge: crate::chatwidget::terminal_plugin::Badges,
     ) {
         self.footer.terminal_plugin_badge = badge;
     }
@@ -210,6 +217,8 @@ impl ChatComposer {
             && let Some(badge) = self.terminal_plugin_badge(area.width)
         {
             let width = badge.width() as u16;
+            *self.footer.terminal_hits.borrow_mut() =
+                self.footer.terminal_plugin_badge.layout(area.width).1;
             let slot = Rect::new(area.right() - width, area.bottom() - 1, width, 1);
             if self.footer.terminal_plugin_badge.pulsing()
                 && let Some(requester) = &self.frame_requester

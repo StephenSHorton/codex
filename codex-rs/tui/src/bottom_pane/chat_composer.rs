@@ -819,6 +819,7 @@ impl ChatComposer {
                 status_line_value: None,
                 labeled_status_line: Default::default(),
                 status_line_area: std::cell::Cell::default(),
+                terminal_hits: Default::default(),
                 terminal_plugin_area: Default::default(),
                 terminal_plugin_badge: Default::default(),
                 terminal_plugin_ready: false,

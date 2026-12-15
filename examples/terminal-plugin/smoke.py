@@ -222,7 +222,18 @@ def prepare_market():
     cfg = json.loads(mcp.read_text())
     cfg["mcpServers"]["orbit"]["args"][-1] = "./probe.py"
     mcp.write_text(json.dumps(cfg))
+    # A second independent surface must not replace the first or receive its receipts.
+    second = market / "plugins/relay"
+    shutil.copytree(HERE / "plugins/orbit", second)
+    for file in (second / ".mcp.json", second / ".codex-plugin/plugin.json",
+                 second / ".codex-plugin/terminal.json", second / "server.py"):
+        file.write_text(file.read_text().replace("orbit", "relay").replace("Orbit", "Relay").replace("Atlas", "Vega"))
+    index = market / ".agents/plugins/marketplace.json"
+    data = json.loads(index.read_text())
+    data["plugins"].append({"name": "relay", "source": {"source": "local", "path": "./plugins/relay"}})
+    index.write_text(json.dumps(data))
     cli("plugin", "marketplace", "add", str(market))
+    cli("plugin", "add", "relay@terminal-examples")
     cli("plugin", "add", "orbit@terminal-examples")
 
 
@@ -326,7 +337,11 @@ status_line_provider = {{ server="orbit", tool="telemetry" }}
         )
         submit("/orbit passes")
         wait(lambda text: "Lunar flyby" in text and "Orbit telemetry" in text)
-        print("Dashboard passed", flush=True)
+        submit("\x1b")
+        wait(lambda text: "Vega · 3 satellites" in text)
+        submit("/relay passes")
+        wait(lambda text: "Relay telemetry" in text)
+        print("Both dashboards passed", flush=True)
         submit("\x1b")
 
     config.write_text(re.sub(r"(?m)^status_line_provider .*\n", "", config.read_text()))
@@ -358,6 +373,7 @@ status_line_provider = {{ server="orbit", tool="telemetry" }}
                 flush=True,
             )
     cli("plugin", "remove", "orbit@terminal-examples")
+    cli("plugin", "remove", "relay@terminal-examples")
     with terminal("What is two plus two?") as (wait, submit):
 
         def uninstalled(text):
