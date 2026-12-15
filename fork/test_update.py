@@ -197,6 +197,17 @@ class UpdateTest(unittest.TestCase):
                 "0.180.0-alpha.1.fork.1",
             )
 
+    def test_offline_launch_defers_without_a_failed_build_notice(self):
+        error = subprocess.CalledProcessError(128, ["git", "fetch"])
+        with mock.patch.object(u, "prepare", side_effect=error):
+            u.update(self.root, background=True)
+            self.assertEqual(
+                (self.root / "update-state").read_text().strip(), "ready old"
+            )
+            with self.assertRaises(subprocess.CalledProcessError):
+                u.update(self.root)
+        self.unchanged()
+
     def test_failed_check(self):
         with self.assertRaisesRegex(RuntimeError, "failed test"):
             self.run_update(mock.Mock(side_effect=RuntimeError("failed test")))
@@ -248,7 +259,7 @@ class UpdateTest(unittest.TestCase):
         ):
             u.launch(["resume", "--last"])
             self.assertTrue(start.call_args.kwargs["start_new_session"])
-            self.assertEqual(start.call_args.args[0][-1], "update")
+            self.assertEqual(start.call_args.args[0][-1], "auto")
             binary = self.old / "bin/codex"
             execute.assert_called_once_with(binary, [str(binary), "resume", "--last"])
             start.reset_mock()

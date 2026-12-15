@@ -60,7 +60,9 @@ pub(super) fn flags(cli: &TuiCli) -> Vec<OsString> {
 fn executable(running: &Path, home: Option<&Path>) -> PathBuf {
     #[cfg(windows)]
     if let Some(local) = std::env::var_os("LOCALAPPDATA")
-        && let Ok(root) = PathBuf::from(local).join("Programs/CodexFork").canonicalize()
+        && let Ok(root) = PathBuf::from(local)
+            .join("Programs/CodexFork")
+            .canonicalize()
         && let Ok(exe) = running.canonicalize()
         && exe.ancestors().nth(3) == Some(root.as_path())
         && let Ok(active) = root.join("bin/codex.exe").canonicalize()

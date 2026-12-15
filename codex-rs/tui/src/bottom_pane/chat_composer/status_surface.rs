@@ -143,7 +143,9 @@ impl ChatComposer {
         }
         if let Some(label) = crate::fork_update::label(bounds.width) {
             badge_rows = u16::from(bounds.height > 0);
-            bounds.width = bounds.width.saturating_sub(label.chars().count() as u16 + 2);
+            bounds.width = bounds
+                .width
+                .saturating_sub(label.chars().count() as u16 + 2);
         }
         self.with_status_surface_content(focus, |status| {
             status
@@ -218,7 +220,9 @@ impl ChatComposer {
             ratatui::widgets::Widget::render(badge, slot, buf);
             area.width = area.width.saturating_sub(width + 2);
         }
-        if !area.is_empty() && let Some(label) = crate::fork_update::label(area.width) {
+        if !area.is_empty()
+            && let Some(label) = crate::fork_update::label(area.width)
+        {
             let line = Line::from(label.cyan());
             let width = line.width() as u16;
             let slot = Rect::new(area.right() - width, area.bottom() - 1, width, 1);

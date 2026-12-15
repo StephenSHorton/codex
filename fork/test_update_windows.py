@@ -37,6 +37,17 @@ class WindowsUpdateTest(unittest.TestCase):
         (folder / ".fork-managed").touch()
         return folder
 
+    def test_offline_launch_is_quiet_manual_check_reports_error(self):
+        self.latest.side_effect = subprocess.TimeoutExpired("git", 45)
+        self.assertFalse(u.update(self.root, background=True))
+        self.assertEqual(
+            (self.root / "update-state").read_text().strip(), "ready " + self.old.name
+        )
+        with self.assertRaises(subprocess.TimeoutExpired):
+            u.update(self.root)
+        self.compile_fork.assert_not_called()
+        self.assertEqual(u.active(self.root), self.old)
+
     def test_success_no_history_or_second_build(self):
         other = self.package("c" * 40)
         (other / ".fork-managed").unlink()

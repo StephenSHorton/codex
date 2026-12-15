@@ -341,7 +341,7 @@ def package_build(root, repo, sha):
     return root / sha
 
 
-def update(root):
+def update(root, *, background=False):
     import msvcrt
 
     with (root / "update.lock").open("a+b") as lock:
@@ -351,7 +351,14 @@ def update(root):
             return False
         try:
             retire(root)
-            sha = latest(root)
+            try:
+                sha = latest(root)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                if not background:
+                    raise
+                write(root, "update-state", "ready " + active(root).name)
+                print("Could not fetch updates. Retrying on next launch")
+                return False
             print("Checked main", sha, flush=True)
             if active(root).name != sha:
                 write(root, "update-state", "building " + sha)
@@ -389,7 +396,7 @@ def main():
     ):
         try:
             print(datetime.datetime.now().astimezone().isoformat(), flush=True)
-            checked = update(ROOT)
+            checked = update(ROOT, background=sys.argv[1] == "auto")
             if checked:
                 write(
                     ROOT, "last-check", datetime.datetime.now().astimezone().isoformat()

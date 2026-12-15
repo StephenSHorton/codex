@@ -282,9 +282,9 @@ pub use update_action::DaemonUpdateSource;
 pub use update_action::UpdateAction;
 #[cfg(not(debug_assertions))]
 pub use update_action::get_update_action;
+mod fork_update;
 mod update_prompt;
 mod update_versions;
-mod fork_update;
 mod updates;
 #[cfg(any(not(debug_assertions), test))]
 mod updates_cache;

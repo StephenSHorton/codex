@@ -356,6 +356,7 @@ def build(repo, root, sha):
         "--lib",
         "--",
         "status_surface::tests",
+        "fork_update::",
         "slash_command::tests",
         "external_writer",
         "read_only_resume",
@@ -404,7 +405,7 @@ def package_build(repo, root, sha, out):
     return package
 
 
-def update(root=ROOT, fork=FORK, upstream=UPSTREAM, builder=build):
+def update(root=ROOT, fork=FORK, upstream=UPSTREAM, builder=build, *, background=False):
     root.mkdir(parents=True, exist_ok=True)
     with (root / "update.lock").open("a") as lock:
         try:
@@ -418,8 +419,19 @@ def update(root=ROOT, fork=FORK, upstream=UPSTREAM, builder=build):
                 except (OSError, subprocess.SubprocessError) as exc:
                     print(f"Cleanup deferred: {exc}", flush=True)
             publish_status(root, "Checking fork and upstream main")
-            repo, base, tip, sha = prepare(root, fork, upstream)
             active = root / "current"
+            try:
+                repo, base, tip, sha = prepare(root, fork, upstream)
+            except subprocess.CalledProcessError as exc:
+                if (
+                    not background
+                    or "fetch" not in exc.cmd
+                    or not (active / "bin/codex").is_file()
+                ):
+                    raise
+                footer(root, f"ready {active.resolve().name}")
+                publish_status(root, "Could not fetch updates. Retrying on next launch")
+                return
             if active.resolve().name == sha and (active / "bin/codex").is_file():
                 footer(root, f"ready {sha}")
                 publish_status(root, f"Current {sha[:12]} includes upstream {tip[:12]}")
@@ -510,7 +522,7 @@ def launch(args):
             )
             with (ROOT / "update.log").open("a") as out:
                 subprocess.Popen(
-                    [sys.executable, "-I", str(Path(__file__).resolve()), "update"],
+                    [sys.executable, "-I", str(Path(__file__).resolve()), "auto"],
                     cwd=ROOT,
                     env=env,
                     stdin=subprocess.DEVNULL,
@@ -527,8 +539,8 @@ def launch(args):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["update"]:
-        update()
+    if sys.argv[1:] in (["update"], ["auto"]):
+        update(background=sys.argv[1] == "auto")
     elif sys.argv[1:] == ["status"]:
         print("Active", (ROOT / "current").resolve().name)
         if (ROOT / "update-status").exists():
