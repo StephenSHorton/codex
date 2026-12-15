@@ -138,7 +138,7 @@ impl App {
                         })
                 }
                 ExitReason::Fatal(_) => true,
-                ExitReason::TurnInterrupted => false,
+                ExitReason::TurnInterrupted | ExitReason::Restart => false,
             };
             let stop_hint = turn_may_be_running.then(|| {
                 self.keymap
@@ -151,10 +151,17 @@ impl App {
             });
             Some(DisconnectInfo { command, stop_hint })
         });
+        let resume_hint = resumable_thread(thread_id, thread_name, rollout_path.as_deref());
+        // New, empty threads have an ID but no saved rollout to resume.
+        let thread_id = if matches!(exit_reason, ExitReason::Restart) {
+            resume_hint.as_ref().map(|hint| hint.thread_id)
+        } else {
+            thread_id
+        };
         AppExitInfo {
             token_usage: self.token_usage(),
             thread_id,
-            resume_hint: resumable_thread(thread_id, thread_name, rollout_path.as_deref()),
+            resume_hint,
             disconnect_info,
             update_action: self.pending_update_action,
             exit_reason,
@@ -191,10 +198,12 @@ impl AppExitInfo {
             && let Some(thread_id) = self.thread_id
         {
             let message = match self.exit_reason {
-                ExitReason::UserRequested if disconnect.stop_hint.is_none() => {
+                ExitReason::Restart | ExitReason::UserRequested
+                    if disconnect.stop_hint.is_none() =>
+                {
                     "Disconnected. No turn is running."
                 }
-                ExitReason::UserRequested => {
+                ExitReason::UserRequested | ExitReason::Restart => {
                     "Disconnected from this task. Any running work continues."
                 }
                 ExitReason::Fatal(_) => "Disconnected from this task. Work may still be running.",

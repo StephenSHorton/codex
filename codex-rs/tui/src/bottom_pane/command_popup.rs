@@ -363,7 +363,12 @@ impl CommandItem {
     pub(super) fn requires_explicit_selection(&self) -> bool {
         matches!(
             self,
-            Self::Builtin(SlashCommand::Exit | SlashCommand::Quit | SlashCommand::Logout)
+            Self::Builtin(
+                SlashCommand::Exit
+                    | SlashCommand::Quit
+                    | SlashCommand::Logout
+                    | SlashCommand::Restart
+            )
         )
     }
 
@@ -706,6 +711,13 @@ mod tests {
         assert_eq!(
             popup.selected_item(),
             Some(CommandItem::Builtin(SlashCommand::Exit))
+        );
+        popup.on_composer_text_change("/restar".into());
+        assert_eq!(popup.selected_item(), None);
+        popup.on_composer_text_change("/restart".into());
+        assert_eq!(
+            popup.selected_item(),
+            Some(CommandItem::Builtin(SlashCommand::Restart))
         );
         popup.on_composer_text_change("/logo".into());
         assert_eq!(popup.selected_item(), None);

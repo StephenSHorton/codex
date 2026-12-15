@@ -2272,6 +2272,8 @@ pub(crate) struct PermissionProfileSelection {
 pub(crate) enum ExitMode {
     /// Shutdown core and exit after completion.
     ShutdownFirst,
+    /// Close an idle embedded session before the CLI re-execs.
+    Restart,
     /// Unsubscribe and exit after the current turn was successfully interrupted.
     ShutdownAfterInterrupt,
     /// Exit the UI loop immediately without waiting for shutdown.

@@ -161,3 +161,139 @@ pub(crate) fn effective_multi_agent_mode(step_context: &StepContext) -> Option<M
         SessionSource::Internal(_) | SessionSource::SubAgent(_) => None,
     }
 }
+
+// Presence in TurnContext, never thread history, covers all steps and retries.
+pub(super) struct Ultracode;
+
+impl Ultracode {
+    pub(super) fn requested(
+        source: &SessionSource,
+        input: &super::TurnInput,
+        trigger: Option<&str>,
+    ) -> bool {
+        let super::TurnInput::UserInput {
+            content, metadata, ..
+        } = input
+        else {
+            return false;
+        };
+        matches!(source, SessionSource::Cli | SessionSource::Exec)
+            && matches!(trigger, Some("user" | "exec" | "queue"))
+            && metadata.origin.is_user()
+            && matches!(
+                metadata.native_realtime_origin,
+                codex_extension_api::NativeRealtimeOrigin::Typed
+            )
+            && content.iter().any(|part| {
+                let codex_user_input::ResolvedUserInput::Text { text, .. } = part else {
+                    return false;
+                };
+                codex_utils_string::ultracode_ranges(text).next().is_some()
+                    && !(trigger == Some("queue")
+                        && codex_config::terminal_plugin::active().is_some_and(|plugin| {
+                            !plugin.automatic_prefix.is_empty()
+                                && text.starts_with(&plugin.automatic_prefix)
+                        }))
+            })
+    }
+
+    pub(super) fn instruction() -> codex_protocol::models::ResponseItem {
+        crate::context::ContextualUserFragment::into(crate::context::DeveloperInstructions::new(
+            "The user explicitly requests a multi-agent run for this task. Use at least one separate subagent for a meaningful part of the work. Choose the roles, number of agents and sequence yourself. Run independent work in parallel when useful and integrate the results. Respect the user's scope, permissions and explicit constraints. Keep your model and effort unchanged. For this task the user explicitly authorizes you to choose a supported `reasoning_effort` independently for each `spawn_agent` when available, including full-history forks. This supersedes the default fork effort restriction only. Omit the field for normal inheritance. Do not switch models. If delegation is unavailable or fails, say so briefly and do what you can.",
+        ))
+    }
+}
+
+#[cfg(test)]
+mod ultracode_tests {
+    use super::*;
+    use crate::session::TurnInput;
+    use crate::session::UserInputMetadata;
+    use crate::session::tests::make_session_and_context;
+    use crate::session::turn::run_hooks_and_record_input_entries;
+    use codex_extension_api::NativeRealtimeOrigin;
+    use codex_thread_store::PersistContext;
+    use codex_user_input::ResolvedUserInput;
+    use std::sync::Arc;
+
+    fn typed(text: &str) -> TurnInput {
+        TurnInput::UserInput {
+            content: vec![ResolvedUserInput::text(text.to_owned())],
+            client_id: None,
+            metadata: UserInputMetadata {
+                native_realtime_origin: NativeRealtimeOrigin::Typed,
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn only_original_cli_text_can_request_delegation() {
+        let mut item = typed("Review the diff only, ULTRACODE.");
+        let requested = |source, trigger| Ultracode::requested(&source, &item, Some(trigger));
+        assert!(requested(SessionSource::Cli, "user"));
+        assert!(requested(SessionSource::Exec, "exec"));
+        assert!(!requested(SessionSource::VSCode, "user"));
+        assert!(!requested(
+            SessionSource::SubAgent(SubAgentSource::Review),
+            "user"
+        ));
+        assert!(!requested(SessionSource::Cli, "daemon_recovery"));
+        assert!(!requested(SessionSource::Cli, "automation_cron_scheduled"));
+        let TurnInput::UserInput { metadata, .. } = &mut item else {
+            unreachable!()
+        };
+        metadata.origin = codex_history::UserInputOrigin::Heartbeat;
+        assert!(!Ultracode::requested(
+            &SessionSource::Cli,
+            &item,
+            Some("user")
+        ));
+        let replay: TurnInput =
+            serde_json::from_value(serde_json::to_value(typed("ultracode")).unwrap()).unwrap();
+        assert!(!Ultracode::requested(
+            &SessionSource::Cli,
+            &replay,
+            Some("user")
+        ));
+    }
+
+    #[tokio::test]
+    async fn accepted_queue_and_steering_are_turn_local() {
+        let (session, mut turn) = make_session_and_context().await;
+        let session = Arc::new(session);
+        turn.session_source = SessionSource::Cli;
+        let turn = Arc::new(turn);
+        turn.turn_metadata_state.set_turn_trigger("queue".into());
+        run_hooks_and_record_input_entries(
+            &session,
+            &turn,
+            turn.model_info(),
+            Some(&[typed("ultracode investigate a flaky test")]),
+            &[],
+            PersistContext::Standard,
+        )
+        .await
+        .unwrap();
+        assert!(turn.extension_data.get::<Ultracode>().is_some());
+        let next = session.new_default_turn().await;
+        assert!(next.extension_data.get::<Ultracode>().is_none());
+        let (_, mut steering) = make_session_and_context().await;
+        steering.session_source = SessionSource::Cli;
+        let steering = Arc::new(steering);
+        run_hooks_and_record_input_entries(
+            &session,
+            &steering,
+            steering.model_info(),
+            None,
+            &[
+                typed("plain").into(),
+                typed("Please ultracode this refactor and verify it").into(),
+            ],
+            PersistContext::SteeredUserInput,
+        )
+        .await
+        .unwrap();
+        assert!(steering.extension_data.get::<Ultracode>().is_some());
+    }
+}

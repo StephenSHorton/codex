@@ -1990,6 +1990,14 @@ async fn slash_exit_aliases_request_exit() {
 }
 
 #[tokio::test]
+async fn slash_restart_requests_local_restart_without_a_turn() {
+    let (mut chat, mut rx, mut ops) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.dispatch_command(SlashCommand::Restart);
+    assert_matches!(rx.try_recv(), Ok(AppEvent::Exit(ExitMode::Restart)));
+    assert!(ops.try_recv().is_err());
+}
+
+#[tokio::test]
 async fn slash_logout_requests_app_server_logout() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
 

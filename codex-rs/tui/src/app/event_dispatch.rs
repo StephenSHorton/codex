@@ -1361,6 +1361,13 @@ impl App {
             AppEvent::StopCommitAnimation => {
                 self.commit_animation = None;
             }
+            AppEvent::Exit(ExitMode::Restart) => {
+                if let Some(reason) = self.restart_blocker().await {
+                    self.chat_widget.add_error_message(reason.to_string());
+                } else {
+                    return Ok(self.handle_exit_mode(app_server, ExitMode::Restart).await);
+                }
+            }
             AppEvent::Exit(mode)
                 if matches!(self.app_server_target, AppServerTarget::Embedded)
                     && (self.threads.overview.threads.iter().any(|(id, thread)| {
@@ -4879,6 +4886,78 @@ impl App {
         }
     }
 
+    async fn restart_blocker(&self) -> Option<&'static str> {
+        if self.daemon_cli_executable.is_none() {
+            return Some("Restart requires the codex CLI launcher.");
+        }
+        if !matches!(self.app_server_target, AppServerTarget::Embedded)
+            || self.config.ephemeral
+            || self.is_offline()
+            || self.chat_widget.is_read_only_view()
+            || self.chat_widget.thread_id() != self.root_thread_id()
+        {
+            return Some("Restart is available in a local, writable main conversation.");
+        }
+        const BUSY: &str = "Finish active work and resolve pending input before restarting.";
+        if self.chat_widget.is_user_turn_pending_or_running()
+            || self.chat_widget.has_unsent_input()
+            || self.threads.parked_stores.keys().any(|key| {
+                self.thread_views.get(*key).is_some_and(|view| {
+                    view.chat_widget.has_unsent_input()
+                        || view.chat_widget.is_user_turn_pending_or_running()
+                })
+            })
+            || self.voice_owner_thread_id().is_some()
+            || !self.threads.dynamic_tool_tasks.is_empty()
+            || self.threads.overview.threads.values().any(|thread| {
+                matches!(
+                    thread.as_ref().map(|t| &t.status),
+                    Some(ThreadStatus::Active { .. })
+                )
+            })
+        {
+            return Some(BUSY);
+        }
+        let stores = self
+            .threads
+            .thread_event_channels
+            .values()
+            .map(|channel| &channel.store)
+            .chain(
+                self.threads
+                    .parked_stores
+                    .values()
+                    .map(|parked| &parked.store),
+            );
+        for store in stores {
+            let store = store.lock().await;
+            if store.active_turn_id().is_some()
+                || store
+                    .input_state
+                    .as_ref()
+                    .is_some_and(crate::chatwidget::ThreadInputState::has_unsent_input)
+            {
+                return Some(BUSY);
+            }
+        }
+        if (!self.token_usage().is_zero()
+            || self
+                .transcript_cells
+                .iter()
+                .any(|cell| cell.as_any().is::<history_cell::UserHistoryCell>()))
+            && !self
+                .chat_widget
+                .rollout_path()
+                .as_deref()
+                .is_some_and(rollout_path_is_resumable)
+        {
+            return Some(
+                "This conversation has not been saved yet. Try restarting after it is saved.",
+            );
+        }
+        None
+    }
+
     pub(super) async fn handle_exit_mode(
         &mut self,
         app_server: &mut AppServerSession,
@@ -4901,7 +4980,7 @@ impl App {
         let _ = pending.send(());
         let _ = tokio::time::timeout(Duration::from_secs(/*secs*/ 3), pending.closed()).await;
         match mode {
-            ExitMode::ShutdownFirst | ExitMode::ShutdownAfterInterrupt => {
+            ExitMode::ShutdownFirst | ExitMode::ShutdownAfterInterrupt | ExitMode::Restart => {
                 // Mark the thread we are explicitly shutting down for exit so
                 // its shutdown completion does not trigger agent failover.
                 self.pending_shutdown_exit_thread_id = self.current_displayed_thread_id();
@@ -4934,7 +5013,9 @@ impl App {
                     }
                 }
                 self.pending_shutdown_exit_thread_id = None;
-                AppRunControl::Exit(if mode == ExitMode::ShutdownAfterInterrupt {
+                AppRunControl::Exit(if mode == ExitMode::Restart {
+                    ExitReason::Restart
+                } else if mode == ExitMode::ShutdownAfterInterrupt {
                     ExitReason::TurnInterrupted
                 } else {
                     ExitReason::UserRequested

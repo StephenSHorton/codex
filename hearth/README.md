@@ -42,6 +42,8 @@ Click the badge or type `/hearth` to view messages, waiting items and cards. Sel
 
 ## Local resumes and client version
 
+Use `/restart` in an idle local conversation to reopen it in the same terminal. The installed fork picks up the build already selected by the updater. It does not wait for an update or replay your startup prompt. An empty unsaved session starts fresh. Finish active work and save or clear pending drafts first. Remote, read-only and ephemeral sessions stay open.
+
 Local interactive sessions run the embedded server so exiting the terminal releases the conversation. The stock daemon normally keeps an idle conversation for a minute after its last client disconnects. The fork checks once a second while the locked root conversation is displayed, including after that minute. It follows the normal resume path while the same locked view is still displayed. The original writer keeps control until it releases the lock. You can also press R to retry or F to fork.
 
 The updater follows OpenAI main on every check, including commits after the latest release. It uses the newest eligible Rust tag (including alphas) to label the build when the tag or the base of its release commit is in upstream main. A new tag can trigger a version update even when main has not moved. If tag discovery fails, main keeps updating with the existing version. Codex uses the numeric version when fetching the model catalog. The updater verifies the packaged version before switching builds. Use `codex-fork status` for the exact commits.
@@ -101,6 +103,8 @@ Use Python 3 on macOS, Bun, Codex CLI and a sibling Hearth checkout with depende
 (cd ../hearth/apps/helper && bun run build && cd plugin/hearth-codex && bun test tests)
 python3 hearth/smoke.py ../hearth
 python3 hearth/turn_smoke.py
+# Point PATH at the native fork binary for the isolated restart test on macOS.
+PATH="$PWD/codex-rs/target/dev-small:$PATH" python3 hearth/restart_smoke.py
 # Include a writer that takes longer than a minute to release the thread.
 python3 hearth/smoke.py ../hearth --long-handoff
 ```

@@ -11,6 +11,8 @@
 //! bursts, especially on Windows. Paste timing uses Tokio's clock so asynchronous flush deadlines
 //! and input classification share a clock, including in paused-time tests. Copy shortcuts and right
 //! clicks preserve selected draft text.
+//! Standalone ultracode words get render-only foregrounds in the unmasked draft.
+//! Search and selection overlays still paint last. No highlight becomes a text element.
 //! Local recall retains full draft metadata for composer submissions and accepted command-line
 //! initial prompts; transcript replay seeds earlier prompts separately. Recalled Cloud plugin and
 //! connector mentions retain their targets, including for plugin labels with spaces.
@@ -4945,6 +4947,7 @@ impl ChatComposer {
                     .render_ref_masked(textarea_rect, buf, &mut state, mask_char);
             } else {
                 let mut highlights = self.plugin_at_mention_highlights();
+                highlights.extend(crate::ultracode::highlights(self.draft.textarea.text()));
                 let search_highlight_style =
                     Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD);
                 highlights.extend(
@@ -5535,6 +5538,79 @@ mod tests {
             buf[(shell_label_x as u16, footer_y)].style().fg,
             Some(Color::LightRed)
         );
+    }
+
+    #[test]
+    fn ultracode_paste_highlights_are_live_and_never_change_or_unmask_text() {
+        crate::ultracode::with_test_colors(|| {
+            let (mut composer, _rx) = new_test_composer();
+            let text = "🔥 UlTraCoDe!\nULTRACODE";
+            composer.handle_paste(text.to_string());
+            let area = Rect::new(0, 0, 50, 8);
+            let rect = composer
+                .layout_with_options(area, Default::default())
+                .textarea;
+            let mut buf = Buffer::empty(area);
+            composer.render(area, &mut buf);
+            let colors = crate::ultracode::highlights("ultracode");
+            assert_eq!(colors.len(), 9);
+            for (offset, (_, style)) in colors.iter().enumerate() {
+                let x = rect.x + offset as u16;
+                assert_eq!(buf[(x + 3, rect.y)].style().fg, style.fg);
+                assert_eq!(buf[(x, rect.y + 1)].style().fg, style.fg);
+            }
+            assert_eq!(composer.current_text(), text);
+            assert_eq!(composer.current_cursor(), text.len());
+            assert!(composer.text_elements().is_empty());
+
+            let mut masked = Buffer::empty(area);
+            composer.render_with_mask(area, &mut masked, Some('*'));
+            for x in rect.x..rect.x + 9 {
+                assert_eq!(masked[(x, rect.y + 1)].symbol(), "*");
+                assert_eq!(masked[(x, rect.y + 1)].fg, masked[(rect.x, rect.y + 1)].fg);
+            }
+
+            composer.draft.textarea.insert_str("r");
+            let mut edited = Buffer::empty(area);
+            composer.render(area, &mut edited);
+            for x in rect.x..rect.x + 9 {
+                assert_eq!(
+                    edited[(x, rect.y + 1)].fg,
+                    edited[(rect.x + 9, rect.y + 1)].fg
+                );
+            }
+            assert_eq!(composer.current_text(), format!("{text}r"));
+        });
+    }
+
+    #[test]
+    fn ultracode_history_search_preserves_search_overlay() {
+        crate::ultracode::with_test_colors(|| {
+            let (mut composer, _rx) = new_test_composer();
+            composer
+                .history
+                .record_local_submission(HistoryEntry::new("ultracode".into()));
+            let _ =
+                composer.handle_key_event(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+            let _ =
+                composer.handle_key_event(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
+            let area = Rect::new(0, 0, 60, 8);
+            let rect = composer
+                .layout_with_options(area, Default::default())
+                .textarea;
+            let mut buf = Buffer::empty(area);
+            composer.render(area, &mut buf);
+            let matched = &buf[(rect.x, rect.y)];
+            assert_eq!(matched.symbol(), "u");
+            assert!(
+                matched
+                    .modifier
+                    .contains(Modifier::BOLD | Modifier::REVERSED)
+            );
+            let next = &buf[(rect.x + 1, rect.y)];
+            assert!(!next.modifier.contains(Modifier::REVERSED));
+            assert_ne!(matched.fg, next.fg);
+        });
     }
 
     fn plugin_mention_foreground_color(composer: &ChatComposer) -> Option<Color> {

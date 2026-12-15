@@ -74,6 +74,7 @@ pub enum SlashCommand {
     Mcp,
     Apps,
     Plugins,
+    Restart,
     Logout,
     Quit,
     Exit,
@@ -167,6 +168,7 @@ impl SlashCommand {
             }
             SlashCommand::Apps => "manage apps",
             SlashCommand::Plugins => "browse plugins",
+            SlashCommand::Restart => "restart Codex and resume this conversation",
             SlashCommand::Logout => "log out of Codex",
             SlashCommand::Rollout => "print the rollout file path",
             SlashCommand::TestApproval => "test approval request",
@@ -299,6 +301,7 @@ impl SlashCommand {
             | SlashCommand::Plan
             | SlashCommand::Cd
             | SlashCommand::Clear
+            | SlashCommand::Restart
             | SlashCommand::Logout
             | SlashCommand::MemoryDrop
             | SlashCommand::MemoryUpdate => false,
@@ -375,6 +378,16 @@ mod tests {
     use std::str::FromStr;
 
     use super::SlashCommand;
+
+    #[test]
+    fn restart_is_discoverable_and_idle_only() {
+        let cmd = SlashCommand::from_str("restart").unwrap();
+        assert_eq!(cmd, SlashCommand::Restart);
+        assert!(super::built_in_slash_commands().contains(&("restart", cmd)));
+        assert!(!cmd.available_during_task());
+        assert!(!cmd.supports_inline_args());
+        assert!(!cmd.available_in_side_conversation());
+    }
 
     #[test]
     fn stop_command_is_canonical_name() {

@@ -6004,6 +6004,7 @@ name = "codex-utils-string"
 version = "0.180.0-alpha.1.hearth.1"
 dependencies = [
  "pretty_assertions",
+ "regex",
  "regex-lite",
  "serde",
  "serde_json",

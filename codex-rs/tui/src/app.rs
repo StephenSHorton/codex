@@ -560,6 +560,7 @@ pub(crate) enum AppRunControl {
 pub enum ExitReason {
     #[default]
     UserRequested,
+    Restart,
     TurnInterrupted,
     Fatal(String),
 }

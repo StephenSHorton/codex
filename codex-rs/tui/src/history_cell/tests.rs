@@ -2170,6 +2170,57 @@ fn ran_cell_multiline_with_stderr_snapshot() {
     insta::assert_snapshot!(rendered);
 }
 #[test]
+fn ultracode_history_preserves_case_and_colors_across_wraps_and_elements() {
+    crate::ultracode::with_test_colors(|| {
+        let message = "猫 UlTraCode!\nULTRACODE. my_ultracode";
+        let start = message.find("Tra").unwrap();
+        let expected = crate::ultracode::highlights(message)
+            .into_iter()
+            .map(|(range, style)| (message[range].to_owned(), style.fg))
+            .collect::<Vec<_>>();
+        assert_eq!(expected.len(), 18);
+        for elements in [
+            vec![],
+            vec![TextElement::new((start..start + 3).into(), None)],
+        ] {
+            let cell = new_user_prompt(message.into(), elements, vec![], vec![]);
+            for width in [8, 80] {
+                let painted = cell.display_lines(width);
+                let actual = painted
+                    .iter()
+                    .flat_map(|line| &line.spans)
+                    .filter(|span| expected.iter().any(|(_, color)| *color == span.style.fg))
+                    .map(|span| (span.content.to_string(), span.style.fg))
+                    .collect::<Vec<_>>();
+                assert_eq!(actual, expected);
+                assert_eq!(render_lines(&cell.raw_lines()).join("\n"), message);
+            }
+        }
+    });
+}
+
+#[test]
+fn ultracode_history_preserves_markdown_link_destination() {
+    crate::ultracode::with_test_colors(|| {
+        let cell = new_user_prompt(
+            "[ultracode](https://example.org/path)".into(),
+            vec![],
+            vec![],
+            vec![],
+        );
+        let rows = cell.transcript_hyperlink_lines(80);
+        let row = rows.iter().find(|row| !row.hyperlinks.is_empty()).unwrap();
+        assert_eq!(row.hyperlinks[0].destination, "https://example.org/path");
+        assert_eq!(row.hyperlinks[0].columns, 2..11);
+        for (range, style) in crate::ultracode::highlights("ultracode") {
+            let span = &row.line.spans[range.start + 1];
+            assert_eq!(span.content.as_ref(), &"ultracode"[range]);
+            assert_eq!(span.style.fg, style.fg);
+        }
+    });
+}
+
+#[test]
 fn user_history_cell_wraps_and_prefixes_each_line_snapshot() {
     let msg = "_count_r\x1b[13;2:3uows";
     let cell = UserHistoryCell {

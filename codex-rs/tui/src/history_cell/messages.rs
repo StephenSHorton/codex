@@ -259,10 +259,14 @@ impl HistoryCell for UserHistoryCell {
                         })
                         .collect()
                 };
-                (
-                    prefix_hyperlink_lines(body, marker, "  ".into()),
-                    copy_as_prose,
-                )
+                let mut rows = prefix_hyperlink_lines(body, marker, "  ".into());
+                if codex_utils_string::ultracode_ranges(message)
+                    .next()
+                    .is_some()
+                {
+                    highlight_ultracode(&mut rows);
+                }
+                (rows, copy_as_prose)
             };
         if wrapped_images.is_empty() && wrapped_message.is_empty() {
             return Vec::new();
@@ -303,6 +307,70 @@ impl HistoryCell for UserHistoryCell {
             lines.extend(image_labels.map(Line::from));
         }
         lines
+    }
+}
+
+/// Match the logical text once per line so wrapping cannot create a word boundary or
+/// restart the colors. Only split painted spans, leaving link columns and copy ranges intact.
+fn highlight_ultracode(rows: &mut [HyperlinkLine]) {
+    let mut previous = None;
+    let mut highlights = Vec::new();
+    for row in rows {
+        let Some(source) = &row.source else {
+            continue;
+        };
+        if previous.is_none_or(|text| !std::sync::Arc::ptr_eq(text, &source.text)) {
+            highlights = crate::ultracode::highlights(&source.text);
+            previous = Some(&source.text);
+        }
+        let first = highlights.partition_point(|(range, _)| range.start < source.range.start);
+        let mut letters = highlights[first..]
+            .iter()
+            .take_while(|(range, _)| range.start < source.range.end)
+            .map(|(range, style)| {
+                (
+                    source.prefix_bytes + range.start - source.range.start,
+                    *style,
+                )
+            })
+            .peekable();
+        if letters.peek().is_none() {
+            continue;
+        }
+        // Native scrollback applies the row foreground last. Move it below the letter colors.
+        let foreground = row.line.style.fg.take();
+        let mut offset = 0;
+        for mut span in std::mem::take(&mut row.line.spans) {
+            span.style.fg = span.style.fg.or(foreground);
+            let end = offset + span.content.len();
+            let mut cursor = 0;
+            while let Some((pos, style)) = letters.next_if(|(pos, _)| *pos < end) {
+                let index = pos - offset;
+                // Some Markdown projections replace the original source with a display label.
+                if !span.content.as_bytes()[index].is_ascii() {
+                    continue;
+                }
+                if cursor < index {
+                    row.line.push_span(Span::styled(
+                        span.content[cursor..index].to_owned(),
+                        span.style,
+                    ));
+                }
+                // Every keyword letter occupies exactly one ASCII byte.
+                row.line.push_span(Span::styled(
+                    span.content[index..index + 1].to_owned(),
+                    span.style.patch(style),
+                ));
+                cursor = index + 1;
+            }
+            if cursor == 0 {
+                row.line.push_span(span);
+            } else if cursor < span.content.len() {
+                row.line
+                    .push_span(Span::styled(span.content[cursor..].to_owned(), span.style));
+            }
+            offset = end;
+        }
     }
 }
 

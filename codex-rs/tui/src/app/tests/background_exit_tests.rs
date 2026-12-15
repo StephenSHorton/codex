@@ -2,6 +2,65 @@ use super::*;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
+async fn restart_returns_only_a_saved_thread_id() -> Result<()> {
+    let (mut app, mut events, mut ops) = make_test_app_with_channels().await;
+    app.daemon_cli_executable = Some(
+        codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path(std::env::current_exe()?)?,
+    );
+    let (mut server, mut tui) = prepare_background_exit_test(&app, &mut events, &mut ops).await?;
+    let id = ThreadId::new();
+    let mut session = test_thread_session(id, test_path_buf("/tmp/project"));
+    let home = tempfile::tempdir()?;
+    let path = home.path().join("rollout.jsonl");
+    session.rollout_path = Some(path.clone());
+    app.bind_task_root(id);
+    app.bind_thread_view(Some(id));
+    app.chat_widget.handle_thread_session(session);
+    assert_eq!(app.exit_info(ExitReason::Restart).await.thread_id, None);
+    std::fs::write(path, "saved")?;
+    assert_matches!(
+        app.handle_event(&mut tui, &mut server, AppEvent::Exit(ExitMode::Restart))
+            .await?,
+        AppRunControl::Exit(ExitReason::Restart)
+    );
+    assert_eq!(app.exit_info(ExitReason::Restart).await.thread_id, Some(id));
+    server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn restart_preserves_drafts_and_rejects_remote_and_ephemeral_sessions() -> Result<()> {
+    let (mut app, mut events, mut ops) = make_test_app_with_channels().await;
+    app.daemon_cli_executable = Some(
+        codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path(std::env::current_exe()?)?,
+    );
+    let (mut server, mut tui) = prepare_background_exit_test(&app, &mut events, &mut ops).await?;
+    app.config.ephemeral = true;
+    assert_matches!(
+        app.handle_event(&mut tui, &mut server, AppEvent::Exit(ExitMode::Restart))
+            .await?,
+        AppRunControl::Continue
+    );
+    app.config.ephemeral = false;
+    app.app_server_target = AppServerTarget::Cloud;
+    assert_matches!(
+        app.handle_event(&mut tui, &mut server, AppEvent::Exit(ExitMode::Restart))
+            .await?,
+        AppRunControl::Continue
+    );
+    app.app_server_target = AppServerTarget::Embedded;
+    app.chat_widget.insert_str("keep me");
+    assert_matches!(
+        app.handle_event(&mut tui, &mut server, AppEvent::Exit(ExitMode::Restart))
+            .await?,
+        AppRunControl::Continue
+    );
+    assert!(app.chat_widget.has_unsent_input());
+    server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn external_writer_view_quits_with_ctrl_c_or_q() -> Result<()> {
     let (mut app, mut events, _operations) = make_test_app_with_channels().await;
     app.chat_widget.show_external_writer_thread();

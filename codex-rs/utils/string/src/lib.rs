@@ -1,5 +1,8 @@
 mod json;
 mod truncate;
+mod ultracode;
+
+pub use ultracode::ultracode_ranges;
 
 pub use json::serialized_json_bytes;
 pub use json::to_ascii_json_string;

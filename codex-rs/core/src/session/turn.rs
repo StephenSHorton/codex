@@ -53,6 +53,7 @@ use crate::session::SubmittedAdditionalContext;
 use crate::session::TurnInput;
 use crate::session::daemon_recovery::RecordedTurnInput;
 use crate::session::input_queue::PendingInputInFlight;
+use crate::session::multi_agents::Ultracode;
 use crate::session::sampling_interrupt::SamplingInterrupt;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
@@ -1331,6 +1332,15 @@ pub(crate) async fn run_hooks_and_record_input_entries(
             &entry.input,
             TurnInput::ResponseItem(item) if matches!(item.item, ResponseItem::AgentMessage { .. })
         ));
+    // A steer can arrive during a non-user turn. Classify the incoming batch separately.
+    let trigger = if !initial_input.is_empty() {
+        turn_context
+            .turn_metadata_state
+            .current_turn_trigger()
+            .map(Cow::Owned)
+    } else {
+        Some(Cow::Borrowed("user"))
+    };
     let mut checkpoint_agent_mail = false;
     let mut blocked_input = false;
     let mut accepted_user_input = false;
@@ -1380,6 +1390,12 @@ pub(crate) async fn run_hooks_and_record_input_entries(
                 persist_context
             };
             let is_user_input = matches!(input_item.as_ref(), TurnInput::UserInput { content, .. } if !content.is_empty());
+            let ultracode = is_user_input
+                && Ultracode::requested(
+                    &turn_context.session_source,
+                    &input_item,
+                    trigger.as_deref(),
+                );
             if let Err(error) = record_pending_input(
                 sess,
                 turn_context,
@@ -1394,6 +1410,9 @@ pub(crate) async fn run_hooks_and_record_input_entries(
                 input_error.get_or_insert(error);
             } else if is_user_input {
                 accepted_user_input = true;
+                if ultracode {
+                    turn_context.extension_data.get_or_init(|| Ultracode);
+                }
             }
         }
     }
@@ -2374,6 +2393,10 @@ async fn run_sampling_request(
         sess.services
             .executed_tool_calls
             .attach_to_prompt(&mut prompt_input, &mut executed_tool_calls_by_output);
+        // Request-only so the explicit delegation hint cannot leak into forks or later turns.
+        if turn_context.extension_data.get::<Ultracode>().is_some() {
+            prompt_input.push(Ultracode::instruction());
+        }
         let mut prompt = build_prompt(
             prompt_input,
             step_context.as_ref(),

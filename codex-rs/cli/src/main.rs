@@ -71,6 +71,7 @@ mod migrate_rollouts;
 mod plugin_cmd;
 mod queue_cmd;
 mod remote_control_cmd;
+mod restart;
 #[cfg(target_os = "windows")]
 mod sandbox_setup;
 mod sandbox_uninstall;
@@ -762,11 +763,21 @@ fn parse_socket_path(raw: &str) -> Result<AbsolutePathBuf, String> {
 fn handle_app_exit(
     exit_info: AppExitInfo,
     cli_executable: Option<&std::path::Path>,
-) -> anyhow::Result<()> {
+    flags: Vec<std::ffi::OsString>,
+) -> anyhow::Result<Option<restart::Restart>> {
     let is_fatal = match &exit_info.exit_reason {
         ExitReason::Fatal(message) => {
             eprintln!("ERROR: {message}");
             true
+        }
+        ExitReason::Restart => {
+            for warning in exit_info.archive_warnings {
+                eprintln!("{warning}");
+            }
+            return Ok(Some(restart::Restart {
+                flags,
+                thread: exit_info.thread_id,
+            }));
         }
         ExitReason::UserRequested | ExitReason::TurnInterrupted => false,
     };
@@ -786,7 +797,7 @@ fn handle_app_exit(
     if let Some(action) = update_action {
         run_update_action(action, cli_executable)?;
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Run the update action and print the result.
@@ -1038,6 +1049,9 @@ fn main() -> anyhow::Result<()> {
     // arg0_dispatch strips the credential before any helpers or threads start.
     let resume_token = std::env::var(codex_arg0::TERMINAL_RESUME_TOKEN_ENV).ok();
     let remote_control_disabled = codex_app_server::take_remote_control_disabled_env();
+    let original_path = std::env::var_os("PATH");
+    let restart = Arc::new(std::sync::OnceLock::new());
+    let request = Arc::clone(&restart);
     arg0_dispatch_or_else(move |arg0_paths: Arg0DispatchPaths| async move {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if std::env::args_os().nth(1).as_deref()
@@ -1052,11 +1066,17 @@ fn main() -> anyhow::Result<()> {
         }
         // Finish polling the large subcommand dispatcher before polling interactive TUI events.
         let dispatch = dispatch_cli(arg0_paths, remote_control_disabled, resume_token);
-        if let Some(tui) = Box::pin(dispatch).await? {
-            tui.await?;
+        if let Some(tui) = Box::pin(dispatch).await?
+            && let Some(launch) = tui.await?
+        {
+            request.get_or_init(|| launch);
         }
         Ok(())
-    })
+    })?;
+    if let Some(launch) = restart.get() {
+        launch.run(original_path, remote_control_disabled)?;
+    }
+    Ok(())
 }
 
 // ProxyCommand needs to send EOF to OpenSSH while it can still read stdin.
@@ -1075,7 +1095,7 @@ async fn dispatch_cli(
     arg0_paths: Arg0DispatchPaths,
     remote_control_disabled: bool,
     resume_token: Option<String>,
-) -> anyhow::Result<Option<impl Future<Output = anyhow::Result<()>>>> {
+) -> anyhow::Result<Option<impl Future<Output = anyhow::Result<Option<restart::Restart>>>>> {
     let mut cli = config_override_args::try_parse_from(std::env::args_os())
         .unwrap_or_else(|error| error.exit());
     if (cli.interactive.cloud.enabled || cli.interactive.cloud.environment.is_some())
@@ -1155,10 +1175,11 @@ async fn dispatch_cli(
     }
 
     let launch_tui = move |mut interactive: TuiCli, remote, auth_token_env, arg0_paths| async move {
+        let flags = restart::flags(&interactive);
         interactive.configure_terminal_resume(resume_token);
         let exit_info =
             run_interactive_tui(interactive, remote, auth_token_env, arg0_paths).await?;
-        handle_app_exit(exit_info, daemon_cli_executable.as_deref())
+        handle_app_exit(exit_info, daemon_cli_executable.as_deref(), flags)
     };
     let open_agents_overview = matches!(&subcommand, Some(Subcommand::Agents(_)));
     match subcommand {

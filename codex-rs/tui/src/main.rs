@@ -45,6 +45,10 @@ fn main() -> anyhow::Result<()> {
                 eprintln!("ERROR: {message}");
                 true
             }
+            ExitReason::Restart => {
+                eprintln!("Automatic restart requires the codex CLI.");
+                false
+            }
             ExitReason::UserRequested | ExitReason::TurnInterrupted => false,
         };
 
