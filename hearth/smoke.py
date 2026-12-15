@@ -49,7 +49,9 @@ class Model(BaseHTTPRequestHandler):
         if not self.path.endswith("/responses"):
             self.send_error(404)
             return
-        calls.append(body)
+        title = b"Generate a concise, single-line task title" in body
+        if not title:
+            calls.append(body)
         print("Model request", len(calls), b"TestIncomingNote" in body, flush=True)
         name = "resp_" + str(len(calls))
         response = {
@@ -82,19 +84,63 @@ class Model(BaseHTTPRequestHandler):
                 {"type": "output_text", "text": "FixtureDone" + str(len(calls))}
             ],
         }
-        last = json.loads(body)["input"][-1]
-        if last.get("role") == "user":
-            prompt = last["content"][0]["text"]
-            if prompt == "FirstLocalTurn":
-                item = {
-                    "type": "function_call",
-                    "namespace": "mcp__hearth",
-                    "name": "status",
-                    "arguments": "{}",
-                    "call_id": "call_1",
-                    "id": "fc_1",
+        data = json.loads(body)
+        last = data["input"][-1]
+        n = len(calls)
+        if title:
+            item["content"][0]["text"] = "Fixture title"
+        elif n in (1, 4):
+            assert "Completion Guard v1" in str(data["input"])
+            if n == 4:
+                assert "Internal completion continuation" in str(data["input"])
+            item = {
+                "type": "function_call",
+                "namespace": "mcp__hearth",
+                "name": "status" if n == 1 else "waiting",
+                "arguments": "{}" if n == 1 else '{"count":true}',
+                "call_id": f"call_{n}",
+                "id": f"fc_{n}",
+            }
+        elif n == 2:
+            item["phase"] = "final_answer"
+            event(
+                "response.output_item.added",
+                output_index=0,
+                item=dict(item, content=[]),
+            )
+            event(
+                "response.output_text.delta",
+                item_id=item["id"],
+                output_index=0,
+                content_index=0,
+                delta="FalseSuccess",
+            )
+            item["content"][0]["text"] = "FalseSuccess"
+        elif n in (3, 6):
+            time.sleep(0.65)  # Allow a terminal frame while review is pending.
+            assert "Independent Completion Guard reviewer" in str(data)
+            assert not data.get("tools")
+            findings = (
+                []
+                if n == 6
+                else [
+                    {
+                        "requirement": "Status and waiting count",
+                        "evidence": "proposed",
+                        "gap": "Missing waiting count",
+                        "next_step": "Check waiting count",
+                    }
+                ]
+            )
+            item["content"][0]["text"] = json.dumps(
+                {
+                    "verdict": "incomplete" if findings else "complete",
+                    "findings": findings,
                 }
-            elif prompt.startswith("Automatic Hearth notification"):
+            )
+        elif last.get("role") == "user":
+            prompt = last["content"][0]["text"]
+            if prompt.startswith("Automatic Hearth notification"):
                 item = {
                     "type": "function_call",
                     "namespace": "mcp__hearth",
@@ -120,6 +166,17 @@ with (
     native = root / ".local/share/hearth-codex/current/bin/codex"
     native.parent.mkdir(parents=True)
     native.symlink_to(Path(shutil.which("codex")).resolve())
+    launcher = os.environ.get("HEARTH_GUARD_LAUNCHER")
+    if launcher:
+        # Exercise the installed wrapper in a disposable home. Hold only the
+        # fixture update lock so the real background child exits before fetch.
+        local = root / ".local/share/hearth-codex"
+        shutil.copyfile(
+            Path(launcher).parent.parent / "share/hearth-codex/update.py",
+            local / "update.py",
+        )
+        lock = cleanup.enter_context((local / "update.lock").open("a"))
+        fcntl.flock(lock, fcntl.LOCK_EX)
     (work / ".git").mkdir()
     env = {
         "HOME": str(root),
@@ -130,13 +187,13 @@ with (
         "LANG": "en_US.UTF-8",
         "OPENAI_API_KEY": "local-test-only",
     }
+    (root / "completion-guard.toml").write_text('mode="standard"')
     (root / "config.toml").write_text(f"""
 model = "gpt-5.4"
 model_provider = "local-test"
 suppress_unstable_features_warning = true
 analytics.enabled = false
 check_for_update_on_startup = false
-features.daemon_auto_start = false
 features.tui_extensions_statusline = true
 [model_providers.local-test]
 name = "Fixture"
@@ -182,7 +239,7 @@ status_line_provider = {{ server="hearth-status", tool="hearth_statusline" }}
             timeout=15,
         )
         f.write(
-            '\n[mcp_servers.hearth.tools.status]\napproval_mode = "approve"\n[mcp_servers.hearth.tools.codex_inbox]\napproval_mode = "approve"\n'
+            '\n[mcp_servers.hearth.tools.waiting]\napproval_mode = "approve"\n[mcp_servers.hearth.tools.status]\napproval_mode = "approve"\n[mcp_servers.hearth.tools.codex_inbox]\napproval_mode = "approve"\n'
         )
     with (HERE / "fixture.ts").open() as source:
         fixture = subprocess.Popen(["bun", "-"], stdin=source, cwd=HEARTH, env=env)
@@ -199,17 +256,17 @@ status_line_provider = {{ server="hearth-status", tool="hearth_statusline" }}
     threading.Thread(target=model.serve_forever, daemon=True).start()
     cleanup.callback(model.shutdown)
     master, slave = pty.openpty()
-    cleanup.callback(os.close, master)
+    cleanup.callback(lambda: os.close(master) if master is not None else None)
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 42, 156, 0, 0))
     child = subprocess.Popen(
         [
-            "codex",
+            launcher or "codex",
             "--no-alt-screen",
             "--sandbox",
             "read-only",
             "--ask-for-approval",
             "never",
-            "FirstLocalTurn",
+            "Implement FirstLocalTurn and check Hearth status and waiting count",
         ],
         stdin=slave,
         stdout=slave,
@@ -239,7 +296,17 @@ status_line_provider = {{ server="hearth-status", tool="hearth_statusline" }}
 
     try:
         wait_for(lambda: b"FixtureDone" in screen)
-        print("First local turn passed", flush=True)
+        visible = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", screen.decode(errors="replace"))
+        assert len(calls) == 6 and "FalseSuccess" not in visible
+        print("Visible activity", "Checking completion" in visible, flush=True)
+        assert "Checking completion" in visible, visible[-8000:]
+        if launcher:
+            assert (local / "update.log").exists()
+            print(
+                "Installed launcher scheduled background check and used",
+                native.resolve(),
+            )
+        print("Embedded review withheld the premature final and recovered", flush=True)
         wait_for(
             lambda: (
                 "Test-Bridge · 5 waiting"
@@ -256,7 +323,11 @@ status_line_provider = {{ server="hearth-status", tool="hearth_statusline" }}
         (root / "helper" / "start").touch()
         wait_for(lambda: any(b"TestIncomingNote" in c for c in calls))
         delivered = [json.loads(c)["input"] for c in calls if b"TestIncomingNote" in c]
-        assert len(delivered) == 1 and b"FirstLocalTurn" in calls[-1]
+        assert (
+            len(delivered) == 1
+            and b"Implement FirstLocalTurn and check Hearth status and waiting count"
+            in calls[-1]
+        )
         assert [
             entry["type"] for entry in delivered[0] if "TestIncomingNote" in str(entry)
         ] == ["function_call_output"]
@@ -283,10 +354,18 @@ status_line_provider = {{ server="hearth-status", tool="hearth_statusline" }}
             "22222222-2222-4222-8222-222222222222"
         ]
         print("Automatic wake ended on its original delivery")
-        assert len(turns) == 2 and turns == [[t, "untyped"] for t in started]
+        assert len(turns) == 3 and len(started) == 2, (turns, started)
+        assert [turns[0], turns[-1]] == [[t, "untyped"] for t in started]
+        assert turns[1][0] not in started and turns[1][1] == "untyped", turns
+        assert "FalseSuccess" not in files[0].read_text()
+        print("Continuation and Hearth wake had distinct untyped identities")
     finally:
         if child.poll() is None:
             stop_owned(child, "codex")
+            # Release the pseudo-terminal before waitpid. Darwin can otherwise
+            # wait for pending terminal output as the isolated child exits.
+            os.close(master)
+            master = None
             try:
                 child.wait(3)
             except subprocess.TimeoutExpired:

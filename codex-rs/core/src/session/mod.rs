@@ -302,6 +302,7 @@ mod sampling_interrupt;
 mod worker_stop;
 pub(crate) use sampling_interrupt::SamplingInterrupt;
 pub(crate) mod command_approval;
+pub(crate) mod completion_guard;
 #[allow(clippy::module_inception)]
 pub(crate) mod session;
 pub(crate) mod startup_prewarm;
@@ -2019,7 +2020,8 @@ impl Session {
             }
             InitialHistory::Resumed(resumed_history) => {
                 let turn_context = self.new_default_turn().await;
-                let rollout_items = resumed_history.history;
+                let mut rollout_items = Arc::unwrap_or_clone(resumed_history.history);
+                completion_guard::restore(self, &turn_context, &mut rollout_items);
                 if matches!(
                     rollout_items
                         .iter()
@@ -2091,6 +2093,7 @@ impl Session {
             }
             InitialHistory::Forked(mut rollout_items) => {
                 let turn_context = self.new_default_turn().await;
+                completion_guard::restore(self, &turn_context, &mut rollout_items);
                 for record in &mut rollout_items {
                     if let RolloutItem::ResponseItem(envelope) = record {
                         self.assign_missing_response_item_id(&mut envelope.item);
@@ -4512,6 +4515,7 @@ impl Session {
         let policy: codex_utils_output_truncation::TruncationPolicy =
             model_info.truncation_policy.into();
         for envelope in &mut items {
+            completion_guard::observe(self, turn_context, &envelope.item);
             if matches!(
                 envelope.item,
                 ResponseItem::FunctionCallOutput { .. } | ResponseItem::CustomToolCallOutput { .. }
@@ -6843,6 +6847,9 @@ impl Session {
         // Existing clients use this accepted input item to identify delegated turns.
         // The realtime receipt adds provenance without changing that live contract.
         user_message_item.client_id = client_id;
+        if metadata.origin.is_user() {
+            completion_guard::accept(self, turn_context, &user_message_item).await;
+        }
         let turn_item = TurnItem::UserMessage(user_message_item);
         self.emit_turn_item_started(turn_context, &turn_item).await;
         self.emit_turn_item_completed_with_metadata(

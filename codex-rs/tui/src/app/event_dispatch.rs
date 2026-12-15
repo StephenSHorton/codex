@@ -2100,6 +2100,9 @@ impl App {
                         .on_plugin_enabled_set(cwd, plugin_id, enabled, result);
                 }
             }
+            AppEvent::CompletionGuard(id,msg) => {
+                if self.chat_widget.thread_id()==Some(id){ self.chat_widget.guard_activity(msg); }
+            }
             AppEvent::HearthWatch => {
                 if let Some(home) = std::env::home_dir() {
                     let result = tui.with_restored(tui::TerminalHandoff::KeepScreen, || async {

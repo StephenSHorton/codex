@@ -128,6 +128,17 @@ pub(super) async fn run_main_inner(
         }
     };
 
+    // A stock external daemon cannot run this fork's completion checks.
+    if explicit_remote_endpoint.is_none()
+        && !cli.cloud.enabled
+        && !cli.agents_overview
+        && codex_home
+            .join(codex_config::completion_guard::FILE)
+            .is_file()
+    {
+        cli.no_daemon = true;
+    }
+
     // A bound socket at the default path may be an SSH forward. Keep a verified
     // endpoint so replacing the advertised alias cannot redirect local config.
     let explicit_local_daemon_socket = match &explicit_remote_endpoint {

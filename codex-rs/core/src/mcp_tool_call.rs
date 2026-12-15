@@ -1550,6 +1550,15 @@ fn build_mcp_tool_call_request_meta(
         // Attribute trusted browser/REPL telemetry from this turn's configuration,
         // without forwarding internal product identity to unrelated MCP servers.
         turn_metadata.remove("product_sku");
+        if server == "hearth"
+            && let Some(origin) = step_context
+                .turn
+                .extension_data
+                .get::<crate::session::completion_guard::InternalContinuation>()
+        {
+            turn_metadata.insert("turn_id".into(), serde_json::json!(origin.0));
+            turn_metadata.insert("hearthOrigin".into(), serde_json::json!("completion"));
+        }
         if is_node_repl_backed_connector(
             server,
             metadata.and_then(|metadata| metadata.connector_id.as_deref()),

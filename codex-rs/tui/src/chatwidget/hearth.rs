@@ -167,7 +167,8 @@ pub(super) struct State {
     badge: Badge,
     timer: Option<Uuid>,
     #[cfg(unix)]
-    input: Option<(String, tokio::net::UnixStream)>,
+    input: std::sync::Arc<std::sync::Mutex<Option<(String, tokio::net::UnixStream)>>>,
+    guard: Option<codex_config::completion_guard::Link>,
     serial: u64,
     recent: Rows,
     read_inbox: bool,
@@ -307,14 +308,14 @@ impl ChatWidget {
         turn: &str,
         h: AppServerRequestHandle,
     ) {
-        self.hearth.input = None;
+        *self.hearth.input.lock().unwrap() = None;
         let Some(path) = self.hearth_socket() else {
             return;
         };
         let Some((line, meta)) = witness(&path, id, turn, None).await else {
             return;
         };
-        self.hearth.input = Some((turn.to_string(), line));
+        *self.hearth.input.lock().unwrap() = Some((turn.to_string(), line));
         tokio::spawn(async move {
             let _ = call_with_origin(&h, id, "waiting", json!({"count":true}), Some(meta)).await;
         });
@@ -334,8 +335,10 @@ impl ChatWidget {
             self.hearth_note("native/finished", json!({"turn":turn,"usage":usage}));
         }
         #[cfg(unix)]
-        if self.hearth.input.as_ref().is_some_and(|(t, _)| t == turn) {
-            self.hearth.input = None;
+        if let Ok(mut input) = self.hearth.input.lock()
+            && input.as_ref().is_some_and(|(t, _)| t == turn)
+        {
+            *input = None;
         }
     }
 }
@@ -1045,6 +1048,26 @@ impl ChatWidget {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn objective_commands_change_only_this_thread_without_a_turn() {
+        let (mut widget, _tx, _events, mut ops) =
+            Box::pin(crate::chatwidget::tests::make_chatwidget_manual_with_sender()).await;
+        let id = ThreadId::new();
+        widget.thread_id = Some(id);
+        widget.bind_guard(id);
+        let link = codex_config::completion_guard::link(id.to_string());
+        let other = codex_config::completion_guard::link(ThreadId::new().to_string());
+        link.lock().unwrap().connected = true;
+        widget.dispatch_command(SlashCommand::Objective);
+        for mode in ["thorough", "off", "standard"] {
+            widget.dispatch_command_with_args(SlashCommand::Objective, mode.into(), vec![]);
+            assert_eq!(link.lock().unwrap().mode.as_deref(), Some(mode));
+        }
+        assert_eq!(link.lock().unwrap().revision, 3);
+        assert!(other.lock().unwrap().mode.is_none());
+        assert!(ops.try_recv().is_err());
+    }
+
     #[test]
     fn personal_footer_tracks_changes_and_acknowledges_on_open() {
         let mut badge = Badge::default();
@@ -1124,7 +1147,23 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        drop(line);
+        let mut state = State::default();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        state.listen_for_completion(id, AppEventSender::new(tx));
+        *state.input.lock().unwrap() = Some((turn, line));
+        let listener = state
+            .guard
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .listener
+            .clone()
+            .unwrap();
+        listener("Checking completion".into(), false);
+        assert!(state.input.lock().unwrap().is_some());
+        listener("Continuing".into(), true);
+        assert!(state.input.lock().unwrap().is_none());
         assert!(
             tokio::time::timeout(Duration::from_secs(8), child.wait())
                 .await??
@@ -1132,5 +1171,51 @@ mod tests {
         );
         assert!(dir.path().join("ok").exists());
         Ok(())
+    }
+}
+
+impl State {
+    fn listen_for_completion(&mut self, id: ThreadId, tx: AppEventSender) {
+        let slot = codex_config::completion_guard::link(id.to_string());
+        #[cfg(unix)]
+        let input = std::sync::Arc::downgrade(&self.input);
+        slot.lock().unwrap().listener = Some(std::sync::Arc::new(move |msg, close| {
+            #[cfg(unix)]
+            if close && let Some(input) = input.upgrade() {
+                input.lock().unwrap().take();
+            }
+            tx.send(AppEvent::CompletionGuard(id, msg));
+        }));
+        self.guard = Some(slot);
+    }
+}
+impl ChatWidget {
+    pub(super) fn bind_guard(&mut self, id: ThreadId) {
+        self.hearth
+            .listen_for_completion(id, self.app_event_tx.clone());
+    }
+    pub(crate) fn guard_activity(&mut self, msg: String) {
+        self.set_status_header(msg);
+    }
+    pub(super) fn objective(&mut self, arg: &str) {
+        let Some(slot) = self.hearth.guard.clone() else {
+            return self.add_error_message("No active thread.".into());
+        };
+        let mut d = slot.lock().unwrap();
+        if !arg.is_empty() {
+            if !matches!(arg, "standard" | "off" | "thorough") {
+                drop(d);
+                return self.add_error_message("Use /objective [off|standard|thorough]".into());
+            }
+            d.mode = Some(arg.into());
+            d.revision += 1;
+        }
+        let mut report = d.report.clone();
+        if !d.connected {
+            report = "Waiting for a local worker. External servers need guard support.".into();
+        }
+        let mode = d.mode.clone().unwrap_or_else(|| "configured".into());
+        drop(d);
+        self.add_info_message(format!("Completion Guard · {mode}\n{report}"), None);
     }
 }

@@ -217,6 +217,15 @@ impl Drop for ApprovalPrompt<'_> {
 }
 
 impl TurnState {
+    pub(crate) fn awaiting_human(&self) -> bool {
+        !self
+            .pending_approvals
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+            || !self.pending_elicitations.is_empty()
+    }
+
     pub(crate) fn track_prompt<'a>(
         &self,
         network_events: Option<&'a async_channel::Sender<Event>>,

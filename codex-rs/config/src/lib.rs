@@ -7,6 +7,7 @@ mod cloud_config_bundle;
 mod cloud_config_layers;
 #[cfg(target_os = "macos")]
 mod codex_home_symlink;
+pub mod completion_guard;
 mod computer_use;
 mod config_layer_source;
 mod config_requirements;

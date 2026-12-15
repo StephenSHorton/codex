@@ -126,3 +126,40 @@ class UpdateTest(unittest.TestCase):
             start.reset_mock()
             u.launch(["queue"])
             start.assert_not_called()
+
+    def test_runtime_guard_failure_prevents_activation_and_push(self):
+        def fake_run(*args, **kwargs):
+            if "hearth/guard_smoke.py" in args:
+                raise RuntimeError("guard did not intercept completion")
+
+        def candidate(repo, root, sha):
+            package = self.build(repo, root, sha)
+            with mock.patch.object(u, "run", side_effect=fake_run):
+                u.verify(repo, package)
+            return package
+
+        with self.assertRaisesRegex(RuntimeError, "did not intercept"):
+            self.run_update(candidate)
+        self.unchanged()
+
+    def test_fast_promotion_does_not_change_already_selected_binary(self):
+        candidate = self.build(None, self.root, "passing")
+
+        def promote(*args, **kwargs):
+            self.assertTrue(kwargs["start_new_session"])
+            link = self.root / "current.next"
+            link.symlink_to(candidate)
+            link.replace(self.root / "current")
+
+        with (
+            mock.patch.object(u, "ROOT", self.root),
+            mock.patch.object(u.sys.stdin, "isatty", return_value=True),
+            mock.patch.object(u.subprocess, "Popen", side_effect=promote),
+            mock.patch.object(u.os, "execv") as execute,
+        ):
+            u.launch(["resume"])
+            u.launch(["resume"])
+            self.assertEqual(
+                [call.args[0] for call in execute.call_args_list],
+                [self.old / "bin/codex", candidate / "bin/codex"],
+            )

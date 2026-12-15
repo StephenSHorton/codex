@@ -126,6 +126,7 @@ def verify(repo, package):
     run(package / "bin/codex", "--version", cwd=repo, env=env)
     run("bun", "test", "hearth/server.test.ts", cwd=repo, env=env)
     run(sys.executable, "hearth/smoke.py", HELPER, cwd=repo, env=env)
+    run(sys.executable, "hearth/guard_smoke.py", cwd=repo, env=env)
 
 
 def build(repo, root, sha):

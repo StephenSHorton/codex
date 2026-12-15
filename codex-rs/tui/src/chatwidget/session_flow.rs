@@ -177,6 +177,7 @@ impl ChatWidget {
             self.hearth = Default::default();
             self.set_hearth_connection(false);
         }
+        self.bind_guard(session.thread_id);
         if (previous_thread_id != self.thread_id || self.read_only_history)
             && !session.read_only_history
         {

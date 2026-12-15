@@ -3423,6 +3423,8 @@ async fn try_run_sampling_request(
     let mut response_completed = false;
     let mut includes_reasoning = step_context.settings.model_info.use_responses_lite;
     let accept_actor_assessments = turn_context.config.guardian_model_provider.is_none();
+    let mut prompt = prompt;
+    let guard = super::completion_guard::prepare(&sess, &turn_context, &mut prompt);
     let prompt = Arc::new(prompt);
     let mut resampling = crate::guardian::ResponseResampling::new(&sess, &prompt);
     let interrupt_at_boundary = SamplingInterrupt::enabled(&turn_context);
@@ -3695,6 +3697,25 @@ async fn try_run_sampling_request(
                     .take()
                     .filter(|value| item.id().is_some_and(|id| id.as_str() == value.item_id))
                     .map(|value| value.requires_review);
+                let mut item = item;
+                if !*draining_for_mailbox && guard.hold(&item) {
+                    // A final alongside a pending tool has no evidence of its outcome.
+                    if needs_follow_up || !in_flight.is_empty() {
+                        active_item = None;
+                        needs_follow_up = true;
+                        continue;
+                    }
+                    let deliver = tokio::select! {
+                        biased;
+                        _ = cancellation_token.cancelled() => return Err(CodexErr::TurnAborted),
+                        result = guard.decide(&sess,&step_context,&mut item,responses_metadata) => result,
+                    };
+                    if !deliver {
+                        active_item = None;
+                        needs_follow_up = true;
+                        continue;
+                    }
+                }
                 sess.reserve_assistant_message_order(&turn_context, &item)
                     .await;
                 if analytics_tool_call_ids.len() < MAX_ANALYTICS_TOOL_CALL_IDS_PER_RESPONSE {
@@ -3879,7 +3900,10 @@ async fn try_run_sampling_request(
                 }
                 // A drain may discard the partial item, and contributors may rewrite it.
                 // Wait for OutputItemDone before parsing or exposing it in either case.
-                if *draining_for_mailbox || defer_streamed_turn_items_for_contributors {
+                if *draining_for_mailbox
+                    || defer_streamed_turn_items_for_contributors
+                    || guard.hold(&item)
+                {
                     active_item = Some(ActiveItem::Deferred);
                     continue;
                 }
