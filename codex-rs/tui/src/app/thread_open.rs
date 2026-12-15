@@ -73,6 +73,10 @@ impl ThreadOpenState {
     pub(super) fn apply(&self, app: &mut App, thread_id: ThreadId) {
         if let Some(Restriction::ReadOnly(reason)) = self.restriction {
             archived_thread::show_read_only_thread(app, thread_id, reason);
+            if reason == ReadOnlyThread::ExternalWriter {
+                app.app_event_tx
+                    .send(AppEvent::CheckWriterRelease(thread_id, 60));
+            }
         } else {
             self.prepare_widget(&mut app.chat_widget);
         }

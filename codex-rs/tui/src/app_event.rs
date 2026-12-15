@@ -899,6 +899,9 @@ pub(crate) enum AppEvent {
     /// Reattach an externally unarchived thread only while it remains displayed and unarchived.
     ResumeUnarchivedThread(ThreadId),
 
+    /// Recheck an idle daemon's writer lock while the same local thread is displayed.
+    CheckWriterRelease(ThreadId, u8),
+
     /// Focus a Command Center conversation while its Cloud subscription prepares.
     FocusCloudTask(CloudTaskFocus),
     RetryCloudTask(crate::backend_id::ThreadKey),

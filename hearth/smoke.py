@@ -368,7 +368,14 @@ status_line_provider = {{ server="hearth-status", tool="hearth_statusline" }}
     # The same binary must also work with no plugin and a different plugin.
     config = root / "config.toml"
     config.write_text(re.sub(r"(?m)^status_line_provider .*\n", "", config.read_text()))
-    for probe in ("restart", "removed", "demo"):
+    for probe in ("handoff", "restart", "removed", "demo"):
+        args = ["codex", "--no-alt-screen", "What is two plus two?"]
+        if probe == "handoff":
+            lock_path = root / "thread-writer-locks" / (tid + ".lock")
+            writer = cleanup.enter_context(lock_path.open("a"))
+            fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            initial_calls = len(calls)
+            args = ["codex", "resume", "--no-alt-screen", tid]
         if probe == "removed":
             cli("plugin", "remove", "hearth-codex@hearth-tools")
         if probe == "demo":
@@ -436,7 +443,7 @@ status_line_provider = {{ server="hearth-status", tool="hearth_statusline" }}
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 42, 156, 0, 0))
         screen.clear()
         child = subprocess.Popen(
-            ["codex", "--no-alt-screen", "What is two plus two?"],
+            args,
             stdin=slave,
             stdout=slave,
             stderr=slave,
@@ -446,6 +453,31 @@ status_line_provider = {{ server="hearth-status", tool="hearth_statusline" }}
         )
         os.close(slave)
         try:
+            if probe == "handoff":
+                wait_for(lambda: b"open in another app" in screen, 60)
+                # Hold the writer through at least one unsuccessful check.
+                start = time.monotonic()
+                wait_for(lambda start=start: time.monotonic() > start + 1.5)
+                assert len(calls) == initial_calls
+                fcntl.flock(writer, fcntl.LOCK_UN)
+
+                def owns_thread(lock_path=lock_path):
+                    with lock_path.open("a") as check:
+                        try:
+                            fcntl.flock(check, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except BlockingIOError:
+                            return True
+                    return False
+
+                wait_for(owns_thread)
+                wait_for(lambda: b"Test-Bridge" in screen)
+                assert len(calls) == initial_calls
+                assert list((root / "sessions").rglob("rollout-*.jsonl")) == files
+                print(
+                    "Original writer released, same thread resumed without input or a model turn",
+                    flush=True,
+                )
+                continue
             wait_for(lambda: b"FixtureDone" in screen, 60)
             if probe != "restart":
                 assert b"mcp__hearth" not in calls[-1] and "⛩".encode() not in screen

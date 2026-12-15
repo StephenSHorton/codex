@@ -69,6 +69,23 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual((self.root / "previous").resolve(), self.old)
         self.run_update(lambda *a: self.fail("unnecessary rebuild"))
 
+    def test_upstream_workspace_addition_keeps_fork_version_and_registry_pin(self):
+        rust = self.up / "codex-rs"
+        rust.mkdir()
+        (rust / "Cargo.toml").write_text(
+            '[workspace.package]\nversion = "0.179.0-alpha.3.hearth.1"\n'
+        )
+        local = '[[package]]\nname = "new-member"\nversion = "0.0.0"\n'
+        registry = '[[package]]\nname = "third-party"\nversion = "0.0.0"\nsource = "registry+example"\n'
+        (rust / "Cargo.lock").write_text(local + registry)
+        u.git(self.up, "add", "codex-rs")
+        self.commit("added")
+        self.run_update()
+        self.assertEqual(
+            (self.repo / "codex-rs/Cargo.lock").read_text(),
+            local.replace("0.0.0", "0.179.0-alpha.3.hearth.1") + registry,
+        )
+
     def test_failed_check(self):
         with self.assertRaisesRegex(RuntimeError, "failed test"):
             self.run_update(mock.Mock(side_effect=RuntimeError("failed test")))
@@ -127,8 +144,21 @@ class UpdateTest(unittest.TestCase):
             u.launch(["queue"])
             start.assert_not_called()
 
+    def test_placeholder_version_prevents_activation_and_push(self):
+        def candidate(repo, root, sha):
+            package = self.build(repo, root, sha)
+            (package / "bin/codex").write_text("#!/bin/sh\necho codex-cli 0.0.0\n")
+            u.verify(repo, package)
+            return package
+
+        with self.assertRaisesRegex(RuntimeError, "Invalid Codex client version"):
+            self.run_update(candidate)
+        self.unchanged()
+
     def test_runtime_guard_failure_prevents_activation_and_push(self):
         def fake_run(*args, **kwargs):
+            if "--version" in args:
+                return "codex-cli 0.179.0-alpha.3.hearth.1"
             if "hearth/guard_smoke.py" in args:
                 raise RuntimeError("guard did not intercept completion")
 

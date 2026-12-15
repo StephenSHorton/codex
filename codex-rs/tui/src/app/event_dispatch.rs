@@ -792,6 +792,30 @@ impl App {
                 }
                 tui.frame_requester().schedule_frame();
             }
+            AppEvent::CheckWriterRelease(thread_id, remaining) => {
+                if app_server.uses_embedded_app_server()
+                    && self.current_displayed_thread_id() == Some(thread_id)
+                    && self.root_thread_id() == Some(thread_id)
+                    && self.chat_widget.is_external_writer_view()
+                    && !self.chat_widget.fork_in_progress
+                {
+                    if remaining == 0 {
+                        archived_thread::resume_displayed_thread(self, tui, app_server, thread_id).await;
+                    } else if let Some(next) = remaining.checked_sub(1) {
+                        let path = self.config.codex_home.join("thread-writer-locks").join(format!("{thread_id}.lock"));
+                        let tx = self.app_event_tx.clone();
+                        tokio::spawn(async move {
+                            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                            let available = tokio::task::spawn_blocking(move || archived_thread::writer_released(path.as_path())).await;
+                            match available {
+                                Ok(Some(true)) => tx.send(AppEvent::CheckWriterRelease(thread_id, 0)),
+                                Ok(Some(false)) if next > 0 => tx.send(AppEvent::CheckWriterRelease(thread_id, next)),
+                                _ => {}
+                            }
+                        });
+                    }
+                }
+            }
             AppEvent::ResumeUnarchivedThread(thread_id) => {
                 if self.current_displayed_thread_id() == Some(thread_id)
                     && self.chat_widget.is_archived_view()

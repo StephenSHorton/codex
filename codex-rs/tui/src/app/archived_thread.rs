@@ -120,3 +120,18 @@ pub(super) fn show_cached_read_only_thread(app: &mut App, thread_id: ThreadId) {
     };
     app.chat_widget.show_read_only_thread(reason);
 }
+
+/// Advisory only. Normal resume must still acquire the exclusive writer lock.
+/// Never remove a lock or interrupt another client to take ownership.
+pub(super) fn writer_released(path: &std::path::Path) -> Option<bool> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Some(true),
+        Err(_) => return None,
+    };
+    match file.try_lock_shared() {
+        Ok(()) => Some(true),
+        Err(std::fs::TryLockError::WouldBlock) => Some(false),
+        Err(_) => None,
+    }
+}

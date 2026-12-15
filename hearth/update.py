@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 ROOT = Path.home() / ".local/share/hearth-codex"
@@ -63,16 +64,25 @@ def prepare(root, fork, upstream):
     git(repo, "switch", "--detach", base)
     if git(repo, "merge-base", base, tip) != tip:
         try:
-            git(
-                repo,
-                "merge",
-                "--no-edit",
-                "--no-ff",
-                "-m",
-                f"Merge openai/codex main at {tip[:12]}",
-                tip,
-            )
-        except subprocess.CalledProcessError:
+            git(repo, "merge", "--no-commit", "--no-ff", tip)
+            # Upstream's new workspace crates inherit our prerelease version.
+            # Keep registry dependencies pinned and let cargo --locked validate.
+            lock = repo / "codex-rs/Cargo.lock"
+            if lock.exists():
+                manifest = tomllib.loads(lock.with_name("Cargo.toml").read_text())
+                version = manifest["workspace"]["package"]["version"]
+                chunks = lock.read_text().split("[[package]]")
+                for i, chunk in enumerate(chunks[1:], 1):
+                    if 'version = "0.0.0"' in chunk and "source" not in tomllib.loads(
+                        chunk
+                    ):
+                        chunks[i] = chunk.replace(
+                            'version = "0.0.0"', f'version = "{version}"', 1
+                        )
+                lock.write_text("[[package]]".join(chunks))
+                git(repo, "add", "codex-rs/Cargo.lock")
+            git(repo, "commit", "-m", f"Merge openai/codex main at {tip[:12]}")
+        except Exception:
             if (repo / ".git/MERGE_HEAD").exists():
                 git(repo, "merge", "--abort")
             raise
@@ -123,7 +133,12 @@ def v8_env(repo, cache):
 
 def verify(repo, package):
     env = dict(os.environ, PATH=str(package / "bin") + os.pathsep + os.environ["PATH"])
-    run(package / "bin/codex", "--version", cwd=repo, env=env)
+    version = run(
+        package / "bin/codex", "--version", cwd=repo, env=env, capture=True
+    ).strip()
+    if not re.fullmatch(r"codex-cli (?!0\.0\.0\b)\d+\.\d+\.\d+[-+.\w]*", version):
+        raise RuntimeError(f"Invalid Codex client version: {version}")
+    print(version, flush=True)
     run("bun", "test", "tests", cwd=HELPER / "apps/helper/plugin/hearth-codex", env=env)
     run(sys.executable, "hearth/smoke.py", HELPER, cwd=repo, env=env)
     run(sys.executable, "hearth/guard_smoke.py", cwd=repo, env=env)
@@ -170,6 +185,8 @@ def build(repo, root, sha):
         "--",
         "status_surface::tests",
         "slash_command::tests",
+        "external_writer",
+        "read_only_resume",
         "terminal_plugin_input_tests",
         "terminal_plugin_badge_click",
         "chatwidget::terminal_plugin::tests",

@@ -40,6 +40,12 @@ Install Hearth with the optional `--wake` flag for notifications. Keep your usua
 
 Click the badge or type `/hearth` to view messages, waiting items and cards. Select a row to inspect it. Changes require confirmation and remain subject to Hearth permissions. Esc returns to the draft. Home and Talk open the hosted app.
 
+## Local resumes and client version
+
+With Completion Guard configured, the interactive fork runs its own embedded server. The stock daemon can keep a conversation open briefly after the original window closes. For the first minute on a locked root conversation, the fork checks once a second for the writer to release it. It follows the normal resume path while the same locked view is still displayed. The original writer keeps control until it releases the lock. You can also press R to retry or F to fork.
+
+This fork uses a distinct prerelease version derived from the upstream release whose parent is in the fork history. The base for `0.179.0-alpha.3.hearth.1` is `rust-v0.179.0-alpha.3` (parent `444f8ae6`). Codex includes the numeric workspace version when requesting the account model catalog. Keep the fork suffix when advancing the base. The updater checks the packaged version and exercises the writer handoff offline.
+
 ## Background updates on Stephen’s Mac
 
 The installed launcher runs the current package immediately. Interactive starts also run a detached check in `~/.local/share/hearth-codex/updater-checkout`. Concurrent checks share one lock. The updater merges OpenAI main into StephenSHorton/codex main, builds the CLI and both companions, runs focused TUI tests, packages the CLI and tests the status provider and a synthetic wake. It pushes a normal merge only after verification and switches the current link for the next launch. The previous package remains available. The working checkout is independent.
