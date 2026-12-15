@@ -217,11 +217,28 @@ impl ChatWidget {
         ));
     }
 
+    pub(crate) fn hearth_connected_on_attach(&mut self) {
+        // A live failure or restart takes precedence over the asynchronous snapshot.
+        let key = ("hearth".to_owned(), None);
+        if !self.mcp_startup_last_diagnostics.contains_key(&key)
+            && !self
+                .mcp_startup_status
+                .as_ref()
+                .is_some_and(|round| round.get(&key) == Some(&McpStartupStatus::Starting))
+        {
+            self.bottom_pane.set_hearth_ready(true);
+        }
+    }
+
     /// Update startup state and retry installed-app discovery when its MCP server becomes ready.
     pub(super) fn on_mcp_server_status_updated(
         &mut self,
         notification: McpServerStatusUpdatedNotification,
     ) {
+        if notification.name == "hearth" && notification.environment_id.is_none() {
+            self.bottom_pane
+                .set_hearth_ready(notification.status == McpServerStartupState::Ready);
+        }
         if notification.status == McpServerStartupState::Ready
             && let Some(footer) = &self.statusline_read
         {

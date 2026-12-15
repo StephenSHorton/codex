@@ -2100,6 +2100,16 @@ impl App {
                         .on_plugin_enabled_set(cwd, plugin_id, enabled, result);
                 }
             }
+            AppEvent::CheckHearthConnection(id) => {
+                if self.chat_widget.thread_id() == Some(id) {
+                    self.check_hearth_connection(app_server, id);
+                }
+            }
+            AppEvent::HearthConnected(id) => {
+                if self.chat_widget.thread_id() == Some(id) {
+                    self.chat_widget.hearth_connected_on_attach();
+                }
+            }
             AppEvent::FetchMcpInventory { detail, thread_id } => {
                 self.fetch_mcp_inventory(app_server, detail, thread_id);
             }

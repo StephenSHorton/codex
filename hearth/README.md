@@ -1,8 +1,42 @@
 # Hearth for Codex CLI
 
-Tested on macOS with Codex CLI 0.177.4 and Bun. This local marketplace uses the experimental Codex status line provider. No Rust build is required.
+## Native footer in this fork
 
-## Install the footer
+Build the CLI and its companions from the checkout on Apple silicon. Use the sandboxed V8 artifacts pinned in this checkout for the code mode host.
+
+```sh
+set -eu
+cd codex-rs
+mkdir -p target/hearth-v8
+(
+  cd target/hearth-v8
+  grep 'aarch64-apple-darwin' ../../../third_party/v8/rusty_v8_152_2_0.sha256 > checksums
+  while read -r digest file; do
+    curl -fsSL -o "$file" "https://github.com/openai/codex/releases/download/rusty-v8-v152.2.0/$file"
+  done < checksums
+  shasum -a 256 -c checksums
+)
+export RUSTY_V8_ARCHIVE="$PWD/target/hearth-v8/librusty_v8_ptrcomp_sandbox_release_aarch64-apple-darwin.a.gz"
+export RUSTY_V8_SRC_BINDING_PATH="$PWD/target/hearth-v8/src_binding_ptrcomp_sandbox_release_aarch64-apple-darwin.rs"
+cargo build --locked --profile dev-small -p codex-cli --bin codex
+cargo build --locked --profile dev-small -p codex-code-mode-host -p codex-exec-server-cli --bin codex-code-mode-host --bin codex-exec-server
+CODEX_REPO_ROOT="$(dirname "$PWD")" python3 ../scripts/build_codex_package.py \
+  --package-dir "$PWD/target/hearth-package" --strip none \
+  --entrypoint-bin "$PWD/target/dev-small/codex" \
+  --code-mode-host-bin "$PWD/target/dev-small/codex-code-mode-host" \
+  --exec-server-bin "$PWD/target/dev-small/codex-exec-server" \
+  --rg-bin "$(command -v rg)"
+export PATH="$PWD/target/hearth-package/bin:$PATH"
+codex --version
+```
+
+Configure the personal Hearth server as described below. Keep your usual fields selected in `/statusline`. When the local `hearth` MCP server reports ready, the fork shows 🔥 Hearth at the right edge of the status line. Narrow terminals show just the flame. The badge indicates MCP startup succeeded. It does not verify sign-in, unread counts or notification delivery.
+
+If you previously selected the plugin and want the built-in fields again, remove only `status_line_provider` from `[tui]` and restart the CLI. You can use either layout with the native badge.
+
+## Optional text layout plugin
+
+The plugin works on stock Codex CLI 0.177.4 with Bun. It supplies custom text on the left. The right-hand badge requires the fork.
 
 Run from the Codex checkout with Bun on PATH.
 

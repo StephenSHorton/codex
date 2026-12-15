@@ -1311,3 +1311,27 @@ fn activity_shortcut_help_follows_runtime_binding() {
     }
     insta::assert_snapshot!(snapshots.join("\n---\n"));
 }
+
+#[test]
+fn hearth_badge_reserves_the_bottom_right_only_when_ready() {
+    let mut composer = composer();
+    let options = ComposerRenderOptions::default();
+    for width in [6, 24, 48, 120] {
+        let area = Rect::new(0, 0, width, 2);
+        let mut buf = Buffer::empty(area);
+        composer.set_hearth_ready(true);
+        composer.render_status_surface(area, &mut buf, options);
+        let painted = frame(&buf);
+        assert_eq!(painted.contains("🔥"), width >= 8);
+        assert_eq!(painted.contains("Hearth"), width >= 40);
+        if width >= 40 {
+            assert_eq!(buf[(width - 1, 1)].symbol(), "h");
+            assert!(painted.contains("MODEL"));
+        }
+        composer.set_hearth_ready(false);
+        let mut buf = Buffer::empty(area);
+        composer.render_status_surface(area, &mut buf, options);
+        assert_eq!(composer.status_line_area(), area);
+        assert!(!frame(&buf).contains("🔥"));
+    }
+}

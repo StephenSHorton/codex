@@ -1458,6 +1458,10 @@ pub(crate) enum AppEvent {
     /// Abandon the post-install plugin app-auth flow.
     PluginInstallAuthAbandon,
 
+    // An attached background thread can already have completed MCP startup.
+    CheckHearthConnection(ThreadId),
+    HearthConnected(ThreadId),
+
     /// Fetch MCP inventory via app-server RPCs and render it into history.
     FetchMcpInventory {
         detail: McpServerStatusDetail,

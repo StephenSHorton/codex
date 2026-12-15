@@ -74,6 +74,45 @@ impl App {
         });
     }
 
+    pub(super) fn check_hearth_connection(&self, app_server: &AppServerSession, id: ThreadId) {
+        let handle = app_server.request_handle();
+        let tx = self.chat_widget.event_sender().clone();
+        tokio::spawn(async move {
+            // An unfiltered inventory can report NotStarted from the catalog even
+            // while an attached thread has an active connection. Ask that thread directly.
+            let request = ClientRequest::McpServerStatusList {
+                request_id: RequestId::String(format!("hearth-status-{}", Uuid::new_v4())),
+                params: ListMcpServerStatusParams {
+                    thread_id: Some(id.to_string()),
+                    server_name: Some("hearth".to_string()),
+                    detail: Some(McpServerStatusDetail::ToolsAndAuthOnly),
+                    connector_id: None,
+                    environment_id: None,
+                    cursor: None,
+                    limit: None,
+                },
+            };
+            let Ok(response): Result<ListMcpServerStatusResponse, _> =
+                handle.request_typed(request).await
+            else {
+                return;
+            };
+            if response.data.iter().any(|row| {
+                row.name == "hearth"
+                    && row.environment_id.is_none()
+                    && match row.runtime_status {
+                        Some(status) => {
+                            status
+                                == codex_app_server_protocol::McpServerConnectionStatus::Connected
+                        }
+                        None => row.tools.contains_key("status"),
+                    }
+            }) {
+                tx.send(AppEvent::HearthConnected(id));
+            }
+        });
+    }
+
     pub(super) fn fetch_mcp_inventory(
         &mut self,
         app_server: &AppServerSession,

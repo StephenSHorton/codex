@@ -53,6 +53,21 @@ impl ChatComposer {
         true
     }
 
+    pub(crate) fn set_hearth_ready(&mut self, ready: bool) -> bool {
+        let changed = self.footer.hearth_ready != ready;
+        self.footer.hearth_ready = ready;
+        changed
+    }
+
+    // Keep measurement, wrapping and link hit testing in the same content rectangle.
+    fn hearth_badge(&self, width: u16) -> Option<Line<'static>> {
+        if !self.footer.hearth_ready || width < 8 {
+            return None;
+        }
+        let label = if width >= 40 { "🔥 Hearth" } else { "🔥" };
+        Some(Line::from(label.yellow().bold()))
+    }
+
     pub(crate) fn set_status_line_enabled(&mut self, enabled: bool) -> bool {
         if self.footer.status_line_enabled == enabled {
             return false;
@@ -106,6 +121,9 @@ impl ChatComposer {
         let focus = options.status_line_focus();
         if focus == StatusLineFocus::Focused && self.active_status_transition().is_some() {
             bounds.height = bounds.height.min(1);
+        }
+        if let Some(badge) = self.hearth_badge(bounds.width) {
+            bounds.width = bounds.width.saturating_sub(badge.width() as u16 + 2);
         }
         self.with_status_surface_content(focus, |status| {
             status.map_or(0, |status| status.height(bounds))
@@ -162,6 +180,15 @@ impl ChatComposer {
         buf: &mut Buffer,
         options: ComposerRenderOptions<'_>,
     ) {
+        let mut area = area;
+        if !area.is_empty()
+            && let Some(badge) = self.hearth_badge(area.width)
+        {
+            let width = badge.width() as u16;
+            let slot = Rect::new(area.right() - width, area.bottom() - 1, width, 1);
+            ratatui::widgets::Widget::render(badge, slot, buf);
+            area.width = area.width.saturating_sub(width + 2);
+        }
         self.footer.status_line_area.set(area);
         if area.is_empty() {
             return;
