@@ -650,7 +650,7 @@ impl ChatWidget {
                 self.open_terminal_title_setup();
             }
             SlashCommand::Objective => self.objective(""),
-            SlashCommand::Hearth => self.open_hearth(),
+            SlashCommand::TerminalPlugin => self.open_terminal_plugin(),
             SlashCommand::Statusline => {
                 self.open_status_line_setup();
             }
@@ -900,8 +900,8 @@ impl ChatWidget {
             SlashCommand::Objective if source == SlashCommandDispatchSource::Live => {
                 self.objective(trimmed)
             }
-            SlashCommand::Hearth if source == SlashCommandDispatchSource::Live => {
-                self.hearth_command(trimmed)
+            SlashCommand::TerminalPlugin if source == SlashCommandDispatchSource::Live => {
+                self.terminal_plugin_command(trimmed)
             }
             SlashCommand::Statusline => {
                 self.handle_status_line_command_args(trimmed);
@@ -1501,7 +1501,7 @@ impl ChatWidget {
             | SlashCommand::Hooks
             | SlashCommand::Title
             | SlashCommand::Objective
-            | SlashCommand::Hearth
+            | SlashCommand::TerminalPlugin
             | SlashCommand::Statusline
             | SlashCommand::Config
             | SlashCommand::Theme

@@ -365,10 +365,10 @@ impl ThreadView {
             }
             // Accepted editor work keeps its order until this same editor returns.
             AppEvent::CompletionGuard(..)
-            | AppEvent::HearthWatch
-            | AppEvent::Hearth(_, _)
-            | AppEvent::CheckHearthConnection(_)
-            | AppEvent::HearthConnected(_)
+            | AppEvent::TerminalPluginWatch
+            | AppEvent::TerminalPlugin(_, _)
+            | AppEvent::CheckTerminalPluginConnection(_)
+            | AppEvent::TerminalPluginConnected(_)
             | AppEvent::FetchMcpInventory { .. }
             | AppEvent::McpInventoryLoaded { .. }
             | AppEvent::CheckPlugins { .. }

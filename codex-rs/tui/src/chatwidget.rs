@@ -280,8 +280,8 @@ use self::goal_status::GoalStatusState;
 #[cfg(test)]
 use self::goal_status::goal_status_indicator_from_app_goal;
 mod goal_menu;
-pub(crate) mod hearth;
 mod ide_context;
+pub(crate) mod terminal_plugin;
 use self::ide_context::IdeContextState;
 mod input_queue;
 mod provider_error;
@@ -701,7 +701,7 @@ pub(crate) struct ChatWidget {
     /// the composer busy, and its terminal outcomes determine the round's summary.
     mcp_startup_status: Option<HashMap<(String, Option<String>), McpStartupStatus>>,
     /// Last diagnostic per server, so replayed terminal updates are only reported once.
-    hearth: hearth::State,
+    terminal_plugin: terminal_plugin::State,
     mcp_startup_last_diagnostics: HashMap<(String, Option<String>), McpStartupStatus>,
     connectors: ConnectorsState,
     ide_context: IdeContextState,

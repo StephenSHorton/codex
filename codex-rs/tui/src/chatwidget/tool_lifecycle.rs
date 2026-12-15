@@ -244,8 +244,13 @@ impl ChatWidget {
         else {
             return;
         };
-        if invocation.server == "hearth" && invocation.environment_id.is_none() {
-            self.hearth_tool_finished(
+        if invocation.server == codex_config::terminal_plugin::server()
+            && invocation
+                .environment_id
+                .as_deref()
+                .is_none_or(|env| env == "local")
+        {
+            self.terminal_plugin_tool_finished(
                 &invocation.tool,
                 result
                     .as_ref()

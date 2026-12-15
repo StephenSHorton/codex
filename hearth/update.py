@@ -124,7 +124,7 @@ def v8_env(repo, cache):
 def verify(repo, package):
     env = dict(os.environ, PATH=str(package / "bin") + os.pathsep + os.environ["PATH"])
     run(package / "bin/codex", "--version", cwd=repo, env=env)
-    run("bun", "test", "hearth/server.test.ts", cwd=repo, env=env)
+    run("bun", "test", "tests", cwd=HELPER / "apps/helper/plugin/hearth-codex", env=env)
     run(sys.executable, "hearth/smoke.py", HELPER, cwd=repo, env=env)
     run(sys.executable, "hearth/guard_smoke.py", cwd=repo, env=env)
 
@@ -170,9 +170,9 @@ def build(repo, root, sha):
         "--",
         "status_surface::tests",
         "slash_command::tests",
-        "hearth_input_tests",
-        "hearth_badge_click",
-        "chatwidget::hearth::tests",
+        "terminal_plugin_input_tests",
+        "terminal_plugin_badge_click",
+        "chatwidget::terminal_plugin::tests",
         "footer_selection_defers_warning",
         cwd=rust,
         env=env,

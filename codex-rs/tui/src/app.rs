@@ -1266,7 +1266,7 @@ impl App {
         }
         let view = self.thread_views.current_mut();
         if self.overlay.is_none()
-            && (view.chat_widget.handle_hearth_click(&event)
+            && (view.chat_widget.handle_terminal_plugin_click(&event)
                 || view
                     .chat_widget
                     .handle_warning_event(&event, &view.transcript_cells))

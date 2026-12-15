@@ -217,16 +217,16 @@ impl ChatWidget {
         ));
     }
 
-    pub(crate) fn hearth_connected_on_attach(&mut self) {
+    pub(crate) fn terminal_plugin_connected_on_attach(&mut self) {
         // A live failure or restart takes precedence over the asynchronous snapshot.
-        let key = ("hearth".to_owned(), None);
+        let key = (codex_config::terminal_plugin::server().to_owned(), None);
         if !self.mcp_startup_last_diagnostics.contains_key(&key)
             && !self
                 .mcp_startup_status
                 .as_ref()
                 .is_some_and(|round| round.get(&key) == Some(&McpStartupStatus::Starting))
         {
-            self.set_hearth_connection(true);
+            self.set_terminal_plugin_connection(true);
         }
     }
 
@@ -235,8 +235,15 @@ impl ChatWidget {
         &mut self,
         notification: McpServerStatusUpdatedNotification,
     ) {
-        if notification.name == "hearth" && notification.environment_id.is_none() {
-            self.set_hearth_connection(notification.status == McpServerStartupState::Ready);
+        if notification.name == codex_config::terminal_plugin::server()
+            && notification
+                .environment_id
+                .as_deref()
+                .is_none_or(|env| env == "local")
+        {
+            self.set_terminal_plugin_connection(
+                notification.status == McpServerStartupState::Ready,
+            );
         }
         if notification.status == McpServerStartupState::Ready
             && let Some(footer) = &self.statusline_read

@@ -10,7 +10,7 @@ use crate::app_server_session::user_message_submission::UserMessageAdmission;
 use crate::app_server_session::user_message_submission::UserMessageSubmissionFailure;
 
 #[cfg(any(unix, test))]
-fn direct_hearth_input(
+fn direct_terminal_plugin_input(
     intent: CloudSubmissionIntent,
     trigger: &str,
     admission: &UserMessageAdmission,
@@ -92,7 +92,7 @@ pub(super) async fn try_submit_user_turn(
         && app.active_thread_id() == Some(thread_id)
         && app.chat_widget.thread_id() == Some(thread_id)
         && let Ok((admission, _)) = &result
-        && direct_hearth_input(
+        && direct_terminal_plugin_input(
             *cloud_submission,
             turn_trigger,
             admission,
@@ -101,7 +101,7 @@ pub(super) async fn try_submit_user_turn(
         && let Some(turn) = active.as_deref()
     {
         app.chat_widget
-            .hearth_admitted(thread_id, turn, app_server.request_handle())
+            .terminal_plugin_admitted(thread_id, turn, app_server.request_handle())
             .await;
     }
     // A lost response can still mean the server accepted the paths. Only leave
@@ -357,39 +357,44 @@ fn turn_start_settings(
 }
 
 #[cfg(test)]
-mod hearth_input_tests {
+mod terminal_plugin_input_tests {
     use super::*;
     #[test]
     fn only_enter_that_starts_a_new_turn_counts() {
         use CloudSubmissionIntent::*;
         use UserMessageAdmission::*;
         let start = StartResponse("new".to_string());
-        assert!(direct_hearth_input(
+        assert!(direct_terminal_plugin_input(
             StartOrSteer,
             "user",
             &start,
             Some("new")
         ));
-        assert!(!direct_hearth_input(
+        assert!(!direct_terminal_plugin_input(
             StartIfIdle,
             "user",
             &start,
             Some("new")
         ));
-        assert!(!direct_hearth_input(
+        assert!(!direct_terminal_plugin_input(
             StartOrSteer,
             "user",
             &Steered("wake".into()),
             Some("wake")
         ));
-        assert!(!direct_hearth_input(
+        assert!(!direct_terminal_plugin_input(
             StartOrSteer,
             "user",
             &start,
             Some("old")
         ));
-        assert!(!direct_hearth_input(StartOrSteer, "user", &Duplicate, None));
-        assert!(!direct_hearth_input(
+        assert!(!direct_terminal_plugin_input(
+            StartOrSteer,
+            "user",
+            &Duplicate,
+            None
+        ));
+        assert!(!direct_terminal_plugin_input(
             StartOrSteer,
             "schedule",
             &start,

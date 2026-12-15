@@ -217,30 +217,23 @@ status_line_provider = {{ server="hearth-status", tool="hearth_statusline" }}
             text=True,
         ).stdout
 
-    cli("plugin", "marketplace", "add", str(HERE))
-    cli("plugin", "add", "hearth-status@hearth-local")
     env["HEARTH_STATUS_FIELDS"] = "folder,model,state,id"
     env["HEARTH_HOME"] = str(root / "helper")
     (root / "helper").mkdir()
+    subprocess.run(
+        ["bun", "apps/helper/plugin/hearth-codex/install.ts", "--wake"],
+        cwd=HEARTH,
+        env=env,
+        check=True,
+        timeout=30,
+    )
+    assert "[mcp_servers.hearth]" not in (root / "config.toml").read_text()
+    assert '[plugins."hearth-codex@hearth-tools"]' in (root / "config.toml").read_text()
     with (root / "config.toml").open("a") as f:
-        subprocess.run(
-            [
-                "bun",
-                "apps/helper/src/cli/main.ts",
-                "lead",
-                "install",
-                "codex",
-                "--wake",
-            ],
-            env=env,
-            cwd=HEARTH,
-            check=True,
-            stdout=f,
-            timeout=15,
-        )
-        f.write(
-            '\n[mcp_servers.hearth.tools.waiting]\napproval_mode = "approve"\n[mcp_servers.hearth.tools.status]\napproval_mode = "approve"\n[mcp_servers.hearth.tools.codex_inbox]\napproval_mode = "approve"\n'
-        )
+        for name in ("waiting", "status", "codex_inbox"):
+            f.write(
+                f'\n[plugins."hearth-codex@hearth-tools".mcp_servers.hearth.tools.{name}]\napproval_mode = "approve"\n'
+            )
     with (HERE / "fixture.ts").open() as source:
         fixture = subprocess.Popen(["bun", "-"], stdin=source, cwd=HEARTH, env=env)
 
@@ -295,7 +288,7 @@ status_line_provider = {{ server="hearth-status", tool="hearth_statusline" }}
         )
 
     try:
-        wait_for(lambda: b"FixtureDone" in screen)
+        wait_for(lambda: b"FixtureDone" in screen, 60)
         visible = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", screen.decode(errors="replace"))
         assert len(calls) == 6 and "FalseSuccess" not in visible
         print("Visible activity", "Checking completion" in visible, flush=True)
@@ -371,3 +364,122 @@ status_line_provider = {{ server="hearth-status", tool="hearth_statusline" }}
             except subprocess.TimeoutExpired:
                 stop_owned(child, "codex", True)
                 child.wait()
+
+    # The same binary must also work with no plugin and a different plugin.
+    config = root / "config.toml"
+    config.write_text(re.sub(r"(?m)^status_line_provider .*\n", "", config.read_text()))
+    for probe in ("restart", "removed", "demo"):
+        if probe == "removed":
+            cli("plugin", "remove", "hearth-codex@hearth-tools")
+        if probe == "demo":
+            market = root / "demo-market"
+            dest = market / "plugins/demo"
+            meta = dest / ".codex-plugin"
+            meta.mkdir(parents=True)
+            (market / ".agents/plugins").mkdir(parents=True)
+            (market / ".agents/plugins/marketplace.json").write_text(
+                json.dumps(
+                    {
+                        "name": "examples",
+                        "plugins": [
+                            {
+                                "name": "demo",
+                                "source": {"source": "local", "path": "./plugins/demo"},
+                            }
+                        ],
+                    }
+                )
+            )
+            (meta / "plugin.json").write_text(
+                json.dumps(
+                    {
+                        "name": "demo",
+                        "version": "1.0.0",
+                        "description": "Terminal probe",
+                        "mcpServers": "./.mcp.json",
+                    }
+                )
+            )
+            (meta / "terminal.json").write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "command": "demo",
+                        "server": "demo",
+                        "renderer": "demo",
+                        "renderTool": "render",
+                        "mark": "◆",
+                        "counterLabel": "tickets",
+                        "emptyLabel": "sample",
+                        "poll": "counts",
+                        "pollArgs": {},
+                        "intervalSeconds": 60,
+                    }
+                )
+            )
+            (dest / ".mcp.json").write_text(
+                json.dumps(
+                    {
+                        "mcpServers": {
+                            "demo": {
+                                "command": sys.executable,
+                                "required": True,
+                                "args": ["-I", str(HERE / "terminal_fixture.py")],
+                            }
+                        }
+                    }
+                )
+            )
+            cli("plugin", "marketplace", "add", str(market))
+            cli("plugin", "add", "demo@examples")
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 42, 156, 0, 0))
+        screen.clear()
+        child = subprocess.Popen(
+            ["codex", "--no-alt-screen", "What is two plus two?"],
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            cwd=work,
+            env=env,
+            start_new_session=True,
+        )
+        os.close(slave)
+        try:
+            wait_for(lambda: b"FixtureDone" in screen, 60)
+            if probe != "restart":
+                assert b"mcp__hearth" not in calls[-1] and "⛩".encode() not in screen
+            if probe != "removed":
+                expected = (
+                    "Example · 3 tickets"
+                    if probe == "demo"
+                    else "Test-Bridge · 5 waiting"
+                )
+                wait_for(
+                    lambda expected=expected: (
+                        expected
+                        in re.sub(
+                            r"\x1b\[[0-9;?]*[a-zA-Z]",
+                            "",
+                            screen.decode(errors="replace"),
+                        )
+                    )
+                )
+            print(
+                {
+                    "restart": "Hearth loaded without a status provider on restart",
+                    "removed": "Uninstalled Hearth absent",
+                    "demo": "Alternate plugin rendered",
+                }[probe],
+                flush=True,
+            )
+        finally:
+            if child.poll() is None:
+                stop_owned(child, "codex")
+                os.close(master)
+                master = None
+                try:
+                    child.wait(3)
+                except subprocess.TimeoutExpired:
+                    stop_owned(child, "codex", True)
+                    child.wait()

@@ -171,7 +171,7 @@ impl ChatWidget {
                     self.anchor_realtime_transcripts_before_turn(&notification.turn.id);
                 }
                 if replay_kind.is_none() {
-                    self.hearth_turn_started(&notification.turn.id);
+                    self.terminal_plugin_turn_started(&notification.turn.id);
                     self.clear_misalignment_for_new_turn(
                         &notification.turn.id,
                         MisalignmentTurnSource::ServerNotification,
@@ -290,7 +290,9 @@ impl ChatWidget {
                             serde_json::json!({"text":s.step,"status":status})
                         })
                         .collect();
-                    self.hearth_note("native/plan", serde_json::json!({"plan":plan}));
+                    if let Some(p) = codex_config::terminal_plugin::active() {
+                        self.terminal_plugin_note(&p.plan, serde_json::json!({"plan":plan}));
+                    }
                 }
                 self.on_plan_update(UpdatePlanArgs {
                     explanation: notification.explanation,
@@ -556,7 +558,7 @@ impl ChatWidget {
         replay_kind: Option<ReplayKind>,
     ) {
         if replay_kind.is_none() && notification.turn.status != TurnStatus::InProgress {
-            self.hearth_finished(&notification.turn.id, notification.turn.duration_ms);
+            self.terminal_plugin_finished(&notification.turn.id, notification.turn.duration_ms);
         }
         if replay_kind.is_none()
             && notification.turn.status != TurnStatus::InProgress

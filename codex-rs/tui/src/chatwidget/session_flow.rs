@@ -174,15 +174,15 @@ impl ChatWidget {
         let connector_scope_changed = previous_thread_id != Some(session.thread_id) || cwd_changed;
         self.thread_id = Some(session.thread_id);
         if previous_thread_id != self.thread_id {
-            self.hearth = Default::default();
-            self.set_hearth_connection(false);
+            self.terminal_plugin = Default::default();
+            self.set_terminal_plugin_connection(false);
         }
         self.bind_guard(session.thread_id);
         if (previous_thread_id != self.thread_id || self.read_only_history)
             && !session.read_only_history
         {
             self.app_event_tx
-                .send(AppEvent::CheckHearthConnection(session.thread_id));
+                .send(AppEvent::CheckTerminalPluginConnection(session.thread_id));
         }
         self.read_only_history = session.read_only_history;
         self.thread_settings_confirmed = session.thread_settings_confirmed;

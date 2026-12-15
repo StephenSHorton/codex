@@ -159,11 +159,18 @@ pub(crate) fn is_goal_prompt(text: &str) -> bool {
 }
 
 pub(crate) fn builtin_command_name(name: &str) -> Option<SlashCommand> {
-    SlashCommand::from_str(name).ok().or_else(|| {
-        let repeated_os = name.strip_prefix('g')?.strip_suffix("al")?;
-        (!repeated_os.is_empty() && repeated_os.bytes().all(|byte| byte == b'o'))
-            .then_some(SlashCommand::Goal)
-    })
+    SlashCommand::from_str(name)
+        .ok()
+        .filter(|c| *c != SlashCommand::TerminalPlugin)
+        .or_else(|| {
+            if codex_config::terminal_plugin::active().is_some_and(|p| p.command == name) {
+                return Some(SlashCommand::TerminalPlugin);
+            }
+
+            let repeated_os = name.strip_prefix('g')?.strip_suffix("al")?;
+            (!repeated_os.is_empty() && repeated_os.bytes().all(|byte| byte == b'o'))
+                .then_some(SlashCommand::Goal)
+        })
 }
 
 /// Find a single built-in command by a recognized name or alias, after applying feature gating.

@@ -2103,33 +2103,33 @@ impl App {
             AppEvent::CompletionGuard(id,msg) => {
                 if self.chat_widget.thread_id()==Some(id){ self.chat_widget.guard_activity(msg); }
             }
-            AppEvent::HearthWatch => {
-                if let Some(home) = std::env::home_dir() {
+            AppEvent::TerminalPluginWatch => {
+                if let Some((bin,args)) = codex_config::terminal_plugin::active().and_then(|p|p.watch.split_first()) {
                     let result = tui.with_restored(tui::TerminalHandoff::KeepScreen, || async {
-                        tokio::process::Command::new(home.join(".local/bin/hearth"))
-                            .arg("watch")
+                        tokio::process::Command::new(bin)
+                            .args(args)
                             .status()
                             .await
                     }).await;
                     if !result.is_ok_and(|s| s.success()) {
-                        self.chat_widget.add_error_message("Hearth watch could not run.".into());
+                        self.chat_widget.add_error_message("Plugin command could not run.".into());
                     }
                     tui.frame_requester().schedule_frame();
                 }
             }
-            AppEvent::Hearth(id, action) => {
+            AppEvent::TerminalPlugin(id, action) => {
                 if self.chat_widget.thread_id() == Some(id) {
-                    self.chat_widget.hearth_event(id, action, app_server.request_handle());
+                    self.chat_widget.terminal_plugin_event(id, action, app_server.request_handle());
                 }
             }
-            AppEvent::CheckHearthConnection(id) => {
+            AppEvent::CheckTerminalPluginConnection(id) => {
                 if self.chat_widget.thread_id() == Some(id) {
-                    self.check_hearth_connection(app_server, id);
+                    self.check_terminal_plugin_connection(app_server, id);
                 }
             }
-            AppEvent::HearthConnected(id) => {
+            AppEvent::TerminalPluginConnected(id) => {
                 if self.chat_widget.thread_id() == Some(id) {
-                    self.chat_widget.hearth_connected_on_attach();
+                    self.chat_widget.terminal_plugin_connected_on_attach();
                 }
             }
             AppEvent::FetchMcpInventory { detail, thread_id } => {

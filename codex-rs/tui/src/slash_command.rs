@@ -67,7 +67,7 @@ pub enum SlashCommand {
     DebugConfig,
     Title,
     Objective,
-    Hearth,
+    TerminalPlugin,
     Statusline,
     Theme,
     #[strum(to_string = "pets", serialize = "pet")]
@@ -133,7 +133,9 @@ impl SlashCommand {
             SlashCommand::DebugConfig => "show config layers and requirement sources for debugging",
             SlashCommand::Title => "configure which items appear in the terminal title",
             SlashCommand::Objective => "inspect completion or set off, standard or thorough",
-            SlashCommand::Hearth => "open the Hearth dashboard",
+            SlashCommand::TerminalPlugin => {
+                codex_config::terminal_plugin::active().map_or("", |p| &p.description)
+            }
             SlashCommand::Statusline => "configure which items appear in the status line",
             SlashCommand::Theme => "choose a syntax highlighting theme",
             SlashCommand::Pets => "choose or hide the terminal pet",
@@ -176,6 +178,11 @@ impl SlashCommand {
     /// Command string without the leading '/'. Provided for compatibility with
     /// existing code that expects a method named `command()`.
     pub fn command(self) -> &'static str {
+        if self == Self::TerminalPlugin
+            && let Some(p) = codex_config::terminal_plugin::active()
+        {
+            return &p.command;
+        }
         self.into()
     }
 
@@ -188,7 +195,7 @@ impl SlashCommand {
                 | SlashCommand::Permissions
                 | SlashCommand::Title
                 | SlashCommand::Objective
-                | SlashCommand::Hearth
+                | SlashCommand::TerminalPlugin
                 | SlashCommand::Statusline
                 | SlashCommand::Rename
                 | SlashCommand::New
@@ -329,7 +336,7 @@ impl SlashCommand {
             | SlashCommand::Plugins
             | SlashCommand::Title
             | SlashCommand::Objective
-            | SlashCommand::Hearth
+            | SlashCommand::TerminalPlugin
             | SlashCommand::Statusline
             | SlashCommand::AutoReview
             | SlashCommand::Feedback
@@ -348,6 +355,7 @@ impl SlashCommand {
 
     fn is_visible(self) -> bool {
         match self {
+            SlashCommand::TerminalPlugin => codex_config::terminal_plugin::active().is_some(),
             SlashCommand::Copy => !cfg!(target_os = "android"),
             SlashCommand::App => cfg!(any(target_os = "macos", target_os = "windows")),
             SlashCommand::Voice => true,

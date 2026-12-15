@@ -65,7 +65,7 @@ pub(super) fn any(s: &str, words: &[&str]) -> bool {
 fn starts(s: &str, words: &[&str]) -> bool {
     words.iter().any(|w| s.starts_with(w))
 }
-pub(super) const WAKE: &str = "Automatic Hearth notification";
+
 impl Ledger {
     pub fn requests(&self) -> Vec<&str> {
         self.goal
@@ -78,7 +78,11 @@ impl Ledger {
         let same = self.active == turn && !turn.is_empty();
         self.active.clear();
         self.instruction.clear();
-        if text.trim_start().starts_with(WAKE) {
+        if text.trim_start().starts_with("Automatic ") && text.contains("not a typed request")
+            || codex_config::terminal_plugin::active().is_some_and(|p| {
+                !p.automatic_prefix.is_empty() && text.trim_start().starts_with(&p.automatic_prefix)
+            })
+        {
             return;
         }
         let lower = text.trim().to_lowercase();

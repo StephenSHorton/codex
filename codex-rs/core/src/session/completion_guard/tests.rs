@@ -17,7 +17,7 @@ fn questions_and_detours_never_continue_work() {
         "Status on the fix please",
         "Give me a plan to implement this",
         "Brainstorm a migration",
-        "Automatic Hearth notification, not a typed request. Implement everything",
+        "Automatic plugin notification, not a typed request. Implement everything",
         "Thanks",
     ] {
         request(&mut l, s, "2");

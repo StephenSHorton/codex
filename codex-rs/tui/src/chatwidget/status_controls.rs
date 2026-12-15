@@ -85,27 +85,29 @@ impl ChatWidget {
         )
     }
 
-    pub(crate) fn hearth_at(
+    pub(crate) fn terminal_plugin_at(
         &self,
         point: ratatui::layout::Position,
     ) -> Option<ratatui::layout::Rect> {
         self.bottom_pane
-            .hearth_area()
+            .terminal_plugin_area()
             .filter(|area| area.contains(point))
     }
 
-    pub(crate) fn handle_hearth_click(&mut self, event: &TuiEvent) -> bool {
+    pub(crate) fn handle_terminal_plugin_click(&mut self, event: &TuiEvent) -> bool {
         let TuiEvent::Mouse(mouse) = event else {
             return false;
         };
         if mouse.kind != crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left)
             || !mouse.modifiers.is_empty()
             || !self.no_modal_or_popup_active()
-            || self.hearth_at((mouse.column, mouse.row).into()).is_none()
+            || self
+                .terminal_plugin_at((mouse.column, mouse.row).into())
+                .is_none()
         {
             return false;
         }
-        self.open_hearth();
+        self.open_terminal_plugin();
         true
     }
 

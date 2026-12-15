@@ -2938,17 +2938,20 @@ impl BottomPane {
         }
     }
 
-    pub(crate) fn hearth_area(&self) -> Option<ratatui::layout::Rect> {
-        self.composer.hearth_area()
+    pub(crate) fn terminal_plugin_area(&self) -> Option<ratatui::layout::Rect> {
+        self.composer.terminal_plugin_area()
     }
 
-    pub(crate) fn set_hearth_badge(&mut self, badge: crate::chatwidget::hearth::Badge) {
-        self.composer.set_hearth_badge(badge);
+    pub(crate) fn set_terminal_plugin_badge(
+        &mut self,
+        badge: crate::chatwidget::terminal_plugin::Badge,
+    ) {
+        self.composer.set_terminal_plugin_badge(badge);
         self.request_redraw();
     }
 
-    pub(crate) fn set_hearth_ready(&mut self, ready: bool) {
-        if self.composer.set_hearth_ready(ready) {
+    pub(crate) fn set_terminal_plugin_ready(&mut self, ready: bool) {
+        if self.composer.set_terminal_plugin_ready(ready) {
             self.request_redraw();
         }
     }

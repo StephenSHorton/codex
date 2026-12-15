@@ -53,29 +53,32 @@ impl ChatComposer {
         true
     }
 
-    pub(crate) fn hearth_area(&self) -> Option<Rect> {
+    pub(crate) fn terminal_plugin_area(&self) -> Option<Rect> {
         self.footer
-            .hearth_area
+            .terminal_plugin_area
             .get()
-            .filter(|_| self.footer.hearth_ready)
+            .filter(|_| self.footer.terminal_plugin_ready)
     }
 
-    pub(crate) fn set_hearth_ready(&mut self, ready: bool) -> bool {
-        let changed = self.footer.hearth_ready != ready;
-        self.footer.hearth_ready = ready;
+    pub(crate) fn set_terminal_plugin_ready(&mut self, ready: bool) -> bool {
+        let changed = self.footer.terminal_plugin_ready != ready;
+        self.footer.terminal_plugin_ready = ready;
         changed
     }
 
     // Keep measurement, wrapping and link hit testing in the same content rectangle.
-    fn hearth_badge(&self, width: u16) -> Option<Line<'static>> {
-        if !self.footer.hearth_ready || width < 8 {
+    fn terminal_plugin_badge(&self, width: u16) -> Option<Line<'static>> {
+        if !self.footer.terminal_plugin_ready || width < 8 {
             return None;
         }
-        Some(self.footer.hearth_badge.line(width))
+        Some(self.footer.terminal_plugin_badge.line(width))
     }
 
-    pub(crate) fn set_hearth_badge(&mut self, badge: crate::chatwidget::hearth::Badge) {
-        self.footer.hearth_badge = badge;
+    pub(crate) fn set_terminal_plugin_badge(
+        &mut self,
+        badge: crate::chatwidget::terminal_plugin::Badge,
+    ) {
+        self.footer.terminal_plugin_badge = badge;
     }
 
     pub(crate) fn set_status_line_enabled(&mut self, enabled: bool) -> bool {
@@ -132,11 +135,16 @@ impl ChatComposer {
         if focus == StatusLineFocus::Focused && self.active_status_transition().is_some() {
             bounds.height = bounds.height.min(1);
         }
-        if let Some(badge) = self.hearth_badge(bounds.width) {
+        // A plugin can contribute the only content on this row.
+        let badge = self.terminal_plugin_badge(bounds.width);
+        let badge_rows = u16::from(badge.is_some() && bounds.height > 0);
+        if let Some(badge) = badge {
             bounds.width = bounds.width.saturating_sub(badge.width() as u16 + 2);
         }
         self.with_status_surface_content(focus, |status| {
-            status.map_or(0, |status| status.height(bounds))
+            status
+                .map_or(0, |status| status.height(bounds))
+                .max(badge_rows)
         })
     }
 
@@ -190,19 +198,19 @@ impl ChatComposer {
         buf: &mut Buffer,
         options: ComposerRenderOptions<'_>,
     ) {
-        self.footer.hearth_area.set(None);
+        self.footer.terminal_plugin_area.set(None);
         let mut area = area;
         if !area.is_empty()
-            && let Some(badge) = self.hearth_badge(area.width)
+            && let Some(badge) = self.terminal_plugin_badge(area.width)
         {
             let width = badge.width() as u16;
             let slot = Rect::new(area.right() - width, area.bottom() - 1, width, 1);
-            if self.footer.hearth_badge.pulsing()
+            if self.footer.terminal_plugin_badge.pulsing()
                 && let Some(requester) = &self.frame_requester
             {
                 requester.schedule_frame_in(std::time::Duration::from_millis(60));
             }
-            self.footer.hearth_area.set(Some(slot));
+            self.footer.terminal_plugin_area.set(Some(slot));
             ratatui::widgets::Widget::render(badge, slot, buf);
             area.width = area.width.saturating_sub(width + 2);
         }

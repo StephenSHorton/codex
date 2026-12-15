@@ -96,7 +96,7 @@ impl App {
         }
         if !passive
             && mouse.modifiers.is_empty()
-            && let Some(area) = self.chat_widget.hearth_at(point)
+            && let Some(area) = self.chat_widget.terminal_plugin_at(point)
         {
             return Some(area);
         }

@@ -1313,26 +1313,39 @@ fn activity_shortcut_help_follows_runtime_binding() {
 }
 
 #[test]
-fn hearth_badge_reserves_the_bottom_right_only_when_ready() {
+fn terminal_plugin_badge_reserves_the_bottom_right_only_when_ready() {
     let mut composer = composer();
     let options = ComposerRenderOptions::default();
     for width in [6, 24, 48, 120] {
         let area = Rect::new(0, 0, width, 2);
         let mut buf = Buffer::empty(area);
-        composer.set_hearth_ready(true);
+        composer.set_terminal_plugin_ready(true);
         composer.render_status_surface(area, &mut buf, options);
         let painted = frame(&buf);
-        assert_eq!(painted.contains("⛩"), width >= 8);
-        assert_eq!(painted.contains("no name"), width >= 40);
+        assert_eq!(painted.contains("◆"), width >= 8);
+        assert_eq!(painted.contains("example"), width >= 40);
         if width >= 40 {
             assert_eq!(buf[(width - 1, 1)].symbol(), "e");
             assert!(painted.contains("MODEL"));
         }
-        composer.set_hearth_ready(false);
+        composer.set_terminal_plugin_ready(false);
         let mut buf = Buffer::empty(area);
         composer.render_status_surface(area, &mut buf, options);
         assert_eq!(composer.status_line_area(), area);
-        assert_eq!(composer.hearth_area(), None);
-        assert!(!frame(&buf).contains("⛩"));
+        assert_eq!(composer.terminal_plugin_area(), None);
+        assert!(!frame(&buf).contains("◆"));
     }
+}
+
+#[test]
+fn terminal_plugin_owns_a_row_even_without_a_status_provider() {
+    let mut composer = composer();
+    let options = ComposerRenderOptions::default();
+    composer.set_status_line_enabled(false);
+    let bounds = ratatui::layout::Size::new(80, 2);
+    assert_eq!(composer.status_surface_height(bounds, options), 0);
+    composer.set_terminal_plugin_ready(true);
+    assert_eq!(composer.status_surface_height(bounds, options), 1);
+    composer.set_terminal_plugin_ready(false);
+    assert_eq!(composer.status_surface_height(bounds, options), 0);
 }

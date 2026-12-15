@@ -58,7 +58,7 @@ impl App {
             RegionAction::Click(mouse) => {
                 let thread_view = self.thread_views.current_mut();
                 let event = TuiEvent::Mouse(mouse);
-                if !thread_view.chat_widget.handle_hearth_click(&event) {
+                if !thread_view.chat_widget.handle_terminal_plugin_click(&event) {
                     thread_view
                         .chat_widget
                         .handle_warning_event(&event, &thread_view.transcript_cells);

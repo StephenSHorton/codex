@@ -1,7 +1,0 @@
-{
-  "name": "hearth-local",
-  "interface": { "displayName": "Hearth for Codex" },
-  "plugins": [
-    { "name": "hearth-status", "source": { "source": "local", "path": "./plugins/hearth-status" } }
-  ]
-}

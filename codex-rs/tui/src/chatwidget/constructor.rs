@@ -291,7 +291,7 @@ impl ChatWidget {
             unified_exec_processes: Vec::new(),
             pending_terminal_restore: None,
             mcp_startup_status: None,
-            hearth: Default::default(),
+            terminal_plugin: Default::default(),
             mcp_startup_last_diagnostics: HashMap::new(),
             connectors: ConnectorsState::default(),
             ide_context: IdeContextState::default(),

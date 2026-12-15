@@ -2891,14 +2891,14 @@ async fn footer_selection_defers_warning_clicks_and_preserves_the_draft() -> Res
 }
 
 #[tokio::test]
-async fn hearth_badge_click_opens_panel_and_preserves_draft() -> Result<()> {
+async fn terminal_plugin_badge_click_opens_panel_and_preserves_draft() -> Result<()> {
     let mut app = crate::app::test_support::make_test_app().await;
     let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
     let mut tui = crate::tui::test_support::make_test_tui()?;
     tui.set_owned_screen(true)?;
     let size = tui.terminal.size()?;
     app.chat_widget.set_status_line(Some("model".into()));
-    app.chat_widget.hearth_connected_on_attach();
+    app.chat_widget.terminal_plugin_connected_on_attach();
     app.chat_widget
         .apply_external_edit("draft stays here".into());
     let draft = app.chat_widget.capture_thread_input_state();
@@ -2908,7 +2908,7 @@ async fn hearth_badge_click_opens_panel_and_preserves_draft() -> Result<()> {
         let badge = buffer
             .area
             .positions()
-            .find(|p| buffer[*p].symbol() == "⛩")
+            .find(|p| buffer[*p].symbol() == "◆")
             .expect("gate");
         for kind in [Down(Left), Up(Left)] {
             app.handle_tui_event(
@@ -2922,7 +2922,10 @@ async fn hearth_badge_click_opens_panel_and_preserves_draft() -> Result<()> {
         let panel = buffer_text(crate::custom_terminal::test_support::last_rendered_buffer(
             &tui.terminal,
         ));
-        assert!(panel.contains("Home") && panel.contains("Talk"), "{panel}");
+        assert!(
+            panel.contains("Info") && panel.contains("Example"),
+            "{panel}"
+        );
         app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(KeyCode::Esc.into()))
             .await?;
         assert_eq!(draft, app.chat_widget.capture_thread_input_state());

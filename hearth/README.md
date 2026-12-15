@@ -1,6 +1,12 @@
 # Hearth for Codex CLI
 
-## Native footer in this fork
+## Terminal extensions
+
+The native host accepts one enabled, installed terminal extension per local CLI process. Restart after changing plugins. The Hearth distribution lives in the Hearth repository under `apps/helper/plugin/hearth-codex`. Follow its `docs/codex.md` for installation and removal.
+
+Alongside the plugin manifest, supply `.codex-plugin/terminal.json` with version 1, a lowercase command, description, title, mark, emptyLabel, counterLabel, server, renderer, poll, pollArgs and renderTool. Both server names must belong to the plugin. The host calls poll periodically and sends the returned JSON rows to renderTool as poll. On open, it includes the selected section, recent events and a queries object keyed by each requested tool. Return JSON in a text content block with badge (name and count), subtitle and rows. An action supplies label, tool and args. The host confirms actions and restricts them to the plugin service. The renderer can also handle command arguments. Use a read-only poll and renderer. Only install trusted plugins, since local plugins can run programs as your user.
+
+## Build the host
 
 Build the CLI and its companions from the checkout on Apple silicon. Use the sandboxed V8 artifacts pinned in this checkout for the code mode host.
 
@@ -30,7 +36,7 @@ export PATH="$PWD/target/hearth-package/bin:$PATH"
 codex --version
 ```
 
-Configure the personal Hearth server with wake support as described below. Keep your usual fields in `/statusline`. The right edge shows the gate with your Hearth accent, session name, waiting count and lead roles as space permits. The number next to the gate counts pending messages. A rising waiting count adds an arrow until you open the panel. The count refreshes every minute without starting a model turn.
+Install Hearth with the optional `--wake` flag for notifications. Keep your usual fields in `/statusline`. The right edge shows the gate with your Hearth accent, session name, waiting count and lead roles as space permits. The number next to the gate counts pending messages. A rising waiting count adds an arrow until you open the panel. The count refreshes every minute without starting a model turn.
 
 Click the badge or type `/hearth` to view messages, waiting items and cards. Select a row to inspect it. Changes require confirmation and remain subject to Hearth permissions. Esc returns to the draft. Home and Talk open the hosted app.
 
@@ -43,18 +49,9 @@ Run `codex-fork status` to see the active commit and last check, or `codex-fork 
 
 If you previously selected the plugin and want the built-in fields again, remove only `status_line_provider` from `[tui]` and restart the CLI. You can use either layout with the native badge.
 
-## Optional text layout plugin
+## Optional text layout
 
-The plugin works on stock Codex CLI 0.177.4 with Bun. It supplies custom text on the left. The right-hand badge requires the fork.
-
-Run from the Codex checkout with Bun on PATH.
-
-```sh
-codex plugin marketplace add "$PWD/hearth"
-codex plugin add hearth-status@hearth-local
-```
-
-Merge these keys into the existing tables in your Codex config, keeping a single copy of each table.
+The installed Hearth plugin also supplies a left-hand status line. Keep your existing fields or add these settings to the corresponding tables.
 
 ```toml
 [features]
@@ -74,7 +71,7 @@ This optional status line provider uses local Codex fields. It does not connect 
 
 ## Enable personal notifications separately
 
-Use a Hearth build with personal Codex notifications for both the helper and its MCP server. Check that `hearth lead install codex --wake` is available. Follow `docs/codex.md` there. The command `hearth lead install codex --wake` prints a replacement entry for the personal Hearth server. Avoid registering duplicate copies. Restart the terminal session and ask Codex to call Hearth status. Leave the terminal open.
+Install the plugin with `--wake` and restart the terminal session. Ask Codex to call Hearth status. Leave the terminal open.
 
 The helper uses the stock queue to start a turn in a loaded thread. An automatic turn may consume model usage. Incoming text is fetched through the inbox tool. An already queued turn can still run after a pause. Closed terminals stay closed.
 
@@ -96,7 +93,7 @@ Completion Guard trial does not establish those behaviors.
 Use Python 3 on macOS, Bun, Codex CLI and a sibling Hearth checkout with dependencies installed and its shared package built. From the Codex checkout run
 
 ```sh
-bun test hearth/server.test.ts
+(cd ../hearth/apps/helper && bun run build && cd plugin/hearth-codex && bun test tests)
 python3 hearth/smoke.py ../hearth
 ```
 

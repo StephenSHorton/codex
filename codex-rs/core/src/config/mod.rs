@@ -2132,6 +2132,12 @@ impl Config {
         {
             let mut plugin_mcp_servers = plugin.mcp_servers.clone();
             self.apply_plugin_mcp_server_requirements(&plugin.config_name, &mut plugin_mcp_servers);
+            codex_config::terminal_plugin::register(plugin.root.as_path(), |name| {
+                !self.mcp_servers.get().contains_key(name)
+                    && plugin_mcp_servers
+                        .get(name)
+                        .is_some_and(|server| server.enabled)
+            });
             let attribution = if plugin.is_agent_plugin() {
                 McpPluginAttribution::agent_plugin(
                     plugin.config_name.clone(),
