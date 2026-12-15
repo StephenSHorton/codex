@@ -1,4 +1,4 @@
-# Codex fork for Apple silicon
+# Codex fork for Apple silicon and Windows x64
 
 ## Terminal extensions
 
@@ -36,9 +36,21 @@ The updater follows OpenAI main on every check, including commits after the late
 
 ## Background updater
 
+Interactive launches check silently. The footer shows **Building fork update** while a new revision is being built and verified, **Fork updated · /restart** once the selected package changes, or **Fork update failed** if the check fails. On smaller terminals the labels shorten. Current builds show no indicator. Use `codex-fork status` for the selected revision and `codex-fork update` for a foreground check.
+
+Neither platform maintains a rollback link. A failed build leaves the installed command in place. Old packages in use can remain until a later launch. Build caches are reused across updates. The independent upstream installation stays available as `codex-original`.
+
+### Windows
+
+Windows follows `StephenSHorton/codex` main. The native terminal starts `update_windows.py` from `%LOCALAPPDATA%\Programs\CodexFork` with the Python interpreter recorded at compile time. One lock covers fetch, compilation, verification and launcher replacement. The worker uses a separate shallow checkout, a shared Cargo cache at `~/cf-target`, and pinned Windows V8 inputs in `~/cf-v8`. It goes through Hearth's build queue when available. Check `update.log` in the installation directory for failures.
+
+To enable on an existing Windows fork installation, use Python 3.12+, Rust MSVC, Git, CMake and Windows Developer Mode for symbolic links. The installation has a `bin/codex.exe` symlink pointing to a package at `<revision>/bin/codex.exe`, with its own `codex-path/rg.exe`. Copy `fork/update_windows.py` to the installation root, then run `python -I -B "$env:LOCALAPPDATA\Programs\CodexFork\update_windows.py" update`. Put `codex-fork.cmd` from this directory in the installation's `bin`. For changes to the Python worker, refresh its installed copy explicitly.
+
+### macOS
+
 The launcher selects the working package immediately. Interactive starts schedule a detached check under a lock. The updater uses a separate checkout, merges upstream without rewriting history, and verifies the package with the example plugin and ordinary turn tests before pushing to the fork and switching `current`. Existing processes keep their binary. Failed checks leave the previous working build active.
 
-For an existing installation, keep the directory containing `current`, `previous`, and `update.py`. Replace only its copy of `update.py` with [this script](update.py) when the new sources are on the remote fork. Existing launcher paths, settings, plugins and sessions stay in place. The directory must be directly under `~/.local/share`. Run `codex-fork status` to check the active commit.
+For an existing installation, keep the directory containing `current` and `update.py`. Replace only its copy of `update.py` with [this script](update.py) when the new sources are on the remote fork. Existing launcher paths, settings, plugins and sessions stay in place. The directory must be directly under `~/.local/share`. The updater removes the old `previous` link and checks for open files before retiring inactive managed packages. To also retire pre-upgrade packages, create an empty `prune-legacy` file beside `update.py`. Leave it there for later checks to catch sessions still open during the upgrade.
 
 For a new installation the default directory is `~/.local/share/codex-fork`. The updater requires Git push access to StephenSHorton/codex, a configured Git author, and an SSH setup suitable for background fetches. The first update can publish an upstream merge to the fork. Review the remote constants before using this on another fork. Run these commands only on a fresh installation with no conflicting launchers.
 

@@ -105,7 +105,9 @@ class UpdateTest(unittest.TestCase):
         )
         self.assertEqual((self.root / "current").resolve().name, sha)
         self.assertFalse((self.root / "previous").is_symlink())
-        self.assertEqual((self.root / "update-state").read_text().strip(), f"ready {sha}")
+        self.assertEqual(
+            (self.root / "update-state").read_text().strip(), f"ready {sha}"
+        )
         self.run_update(lambda *a: self.fail("unnecessary rebuild"))
 
     def test_cleanup_only_unused_packages(self):

@@ -85,7 +85,11 @@ def prune(root, *, include_legacy=False):
     # One snapshot for all candidates. Include mapped executables and helpers.
     opened = subprocess.run(
         ["/usr/sbin/lsof", "-nP", "-u", str(os.getuid()), "-Fn"],
-        capture_output=True, text=True, errors="replace", timeout=30, check=True,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=30,
+        check=True,
     ).stdout
     if not any(line.startswith("n/") for line in opened.splitlines()):
         return
@@ -410,7 +414,7 @@ def update(root=ROOT, fork=FORK, upstream=UPSTREAM, builder=build):
         try:
             if (root / "current/bin/codex").is_file():
                 try:
-                    prune(root)
+                    prune(root, include_legacy=(root / "prune-legacy").is_file())
                 except (OSError, subprocess.SubprocessError) as exc:
                     print(f"Cleanup deferred: {exc}", flush=True)
             publish_status(root, "Checking fork and upstream main")
