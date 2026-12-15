@@ -43,6 +43,114 @@ def publish_status(root, text):
     print(text, flush=True)
 
 
+def release_key(version):
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.([\d.]+))?", version)
+    if not match or match[5] and not all(match[5].split(".")):
+        return None
+    return (
+        *map(int, match.groups()[:3]),
+        ("alpha", "beta", "rc", None).index(match[4]),
+        *map(int, match[5].split(".") if match[5] else []),
+    )
+
+
+def next_version(repo, upstream, tip, current):
+    # A release commit lives off main. Read just its commit object separately
+    # so a shallow tag fetch can never truncate the updater's main history.
+    base = re.split(r"[.+]hearth\.", current)[0]
+    floor = release_key(base)
+    if not floor:
+        return current
+    try:
+        refs = git(repo, "ls-remote", "--tags", upstream, "refs/tags/rust-v*")
+        tags = dict(line.split()[::-1] for line in refs.splitlines())
+        candidates = []
+        for ref, oid in tags.items():
+            version = ref.removeprefix("refs/tags/rust-v")
+            key = release_key(version)
+            if key and key > floor:
+                candidates.append((key, version, tags.get(ref + "^{}", oid)))
+        for _, version, oid in sorted(candidates, reverse=True):
+            if ancestor(repo, oid, tip):
+                eligible = True
+            else:
+                with tempfile.TemporaryDirectory() as temp:
+                    git(temp, "init", "--bare", "-q")
+                    git(
+                        temp,
+                        "fetch",
+                        "--quiet",
+                        "--no-tags",
+                        "--depth=1",
+                        "--filter=tree:0",
+                        upstream,
+                        oid,
+                    )
+                    raw = git(temp, "cat-file", "commit", oid)
+                headers, _, message = raw.partition("\n\n")
+                parents = re.findall(r"^parent ([a-f0-9]+)$", headers, re.MULTILINE)
+                eligible = (
+                    len(parents) == 1
+                    and message.split("\n")[0] == f"Release {version}"
+                    and ancestor(repo, parents[0], tip)
+                )
+            if eligible:
+                return version + (".hearth.1" if "-" in version else "+hearth.1")
+    except (OSError, subprocess.CalledProcessError) as error:
+        print(
+            f"Version lookup failed ({type(error).__name__}), continuing main with {current}",
+            flush=True,
+        )
+    return current
+
+
+def ancestor(repo, oid, tip):
+    return (
+        subprocess.run(
+            ["git", "merge-base", "--is-ancestor", oid, tip],
+            check=False,
+            cwd=repo,
+            stderr=subprocess.DEVNULL,
+        ).returncode
+        == 0
+    )
+
+
+def update_workspace(repo, upstream, tip):
+    rust = repo / "codex-rs"
+    cargo = rust / "Cargo.toml"
+    if not cargo.exists():
+        return False
+    manifest = cargo.read_text()
+    current = tomllib.loads(manifest)["workspace"]["package"]["version"]
+    version = next_version(repo, upstream, tip, current)
+    lock = rust / "Cargo.lock"
+    original = lock.read_text()
+    chunks = original.split("[[package]]")
+    for i, chunk in enumerate(chunks[1:], 1):
+        package = tomllib.loads(chunk)
+        if "source" not in package and package["version"] in (current, "0.0.0"):
+            chunks[i] = chunk.replace(
+                f'version = "{package["version"]}"', f'version = "{version}"', 1
+            )
+    if version != current:
+        before, section = manifest.split("[workspace.package]", 1)
+        updated = (
+            before
+            + "[workspace.package]"
+            + section.replace(f'version = "{current}"', f'version = "{version}"', 1)
+        )
+        if tomllib.loads(updated)["workspace"]["package"]["version"] != version:
+            raise RuntimeError("Workspace version could not be updated")
+        cargo.write_text(updated)
+    if original != "[[package]]".join(chunks):
+        lock.write_text("[[package]]".join(chunks))
+    if version != current or original != "[[package]]".join(chunks):
+        git(repo, "add", "codex-rs/Cargo.lock", "codex-rs/Cargo.toml")
+        return True
+    return False
+
+
 def prepare(root, fork, upstream):
     repo = root / "updater-checkout"
     if not repo.exists():
@@ -62,30 +170,22 @@ def prepare(root, fork, upstream):
     base = git(repo, "rev-parse", "fork/main")
     tip = git(repo, "rev-parse", "upstream/main")
     git(repo, "switch", "--detach", base)
-    if git(repo, "merge-base", base, tip) != tip:
-        try:
+    merging = git(repo, "merge-base", base, tip) != tip
+    try:
+        if merging:
             git(repo, "merge", "--no-commit", "--no-ff", tip)
-            # Upstream's new workspace crates inherit our prerelease version.
-            # Keep registry dependencies pinned and let cargo --locked validate.
-            lock = repo / "codex-rs/Cargo.lock"
-            if lock.exists():
-                manifest = tomllib.loads(lock.with_name("Cargo.toml").read_text())
-                version = manifest["workspace"]["package"]["version"]
-                chunks = lock.read_text().split("[[package]]")
-                for i, chunk in enumerate(chunks[1:], 1):
-                    if 'version = "0.0.0"' in chunk and "source" not in tomllib.loads(
-                        chunk
-                    ):
-                        chunks[i] = chunk.replace(
-                            'version = "0.0.0"', f'version = "{version}"', 1
-                        )
-                lock.write_text("[[package]]".join(chunks))
-                git(repo, "add", "codex-rs/Cargo.lock")
-            git(repo, "commit", "-m", f"Merge openai/codex main at {tip[:12]}")
-        except Exception:
-            if (repo / ".git/MERGE_HEAD").exists():
-                git(repo, "merge", "--abort")
-            raise
+        changed = update_workspace(repo, upstream, tip)
+        if merging or changed:
+            message = (
+                f"Merge openai/codex main at {tip[:12]}"
+                if merging
+                else "Advance fork version for current upstream main"
+            )
+            git(repo, "commit", "-m", message)
+    except Exception:
+        if (repo / ".git/MERGE_HEAD").exists():
+            git(repo, "merge", "--abort")
+        raise
     return repo, base, tip, git(repo, "rev-parse", "HEAD")
 
 
@@ -138,6 +238,13 @@ def verify(repo, package):
     ).strip()
     if not re.fullmatch(r"codex-cli (?!0\.0\.0\b)\d+\.\d+\.\d+[-+.\w]*", version):
         raise RuntimeError(f"Invalid Codex client version: {version}")
+    manifest = repo / "codex-rs/Cargo.toml"
+    if manifest.exists():
+        expected = tomllib.loads(manifest.read_text())["workspace"]["package"][
+            "version"
+        ]
+        if version != f"codex-cli {expected}":
+            raise RuntimeError(f"Packaged version {version} differs from {expected}")
     print(version, flush=True)
     run("bun", "test", "tests", cwd=HELPER / "apps/helper/plugin/hearth-codex", env=env)
     run(sys.executable, "hearth/smoke.py", HELPER, cwd=repo, env=env)

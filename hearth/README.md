@@ -44,7 +44,7 @@ Click the badge or type `/hearth` to view messages, waiting items and cards. Sel
 
 With Completion Guard configured, the interactive fork runs its own embedded server. The stock daemon can keep a conversation open briefly after the original window closes. For the first minute on a locked root conversation, the fork checks once a second for the writer to release it. It follows the normal resume path while the same locked view is still displayed. The original writer keeps control until it releases the lock. You can also press R to retry or F to fork.
 
-This fork uses a distinct prerelease version derived from the upstream release whose parent is in the fork history. The base for `0.179.0-alpha.3.hearth.1` is `rust-v0.179.0-alpha.3` (parent `444f8ae6`). Codex includes the numeric workspace version when requesting the account model catalog. Keep the fork suffix when advancing the base. The updater checks the packaged version and exercises the writer handoff offline.
+The updater follows OpenAI main on every check, including commits after the latest release. It uses the newest eligible Rust tag (including alphas) to label the build when the tag or the base of its release commit is in upstream main. A new tag can trigger a version update even when main has not moved. If tag discovery fails, main keeps updating with the existing version. Codex uses the numeric version when fetching the model catalog. The updater verifies the packaged version before switching builds. Use `codex-fork status` for the exact commits.
 
 ## Background updates on Stephen’s Mac
 

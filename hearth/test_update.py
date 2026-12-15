@@ -86,6 +86,48 @@ class UpdateTest(unittest.TestCase):
             local.replace("0.0.0", "0.179.0-alpha.3.hearth.1") + registry,
         )
 
+    def test_tag_after_merge_advances_version_and_main_keeps_moving(self):
+        rust = self.up / "codex-rs"
+        rust.mkdir()
+        (rust / "Cargo.toml").write_text(
+            '[workspace.package]\nversion = "0.179.0-alpha.3.hearth.1"\n'
+        )
+        (rust / "Cargo.lock").write_text(
+            '[[package]]\nname = "cli"\nversion = "0.0.0"\n'
+        )
+        u.git(self.up, "add", "codex-rs")
+        self.commit("newer-code")
+        self.run_update()
+        u.git(self.up, "switch", "-c", "release")
+        u.git(self.up, "commit", "--allow-empty", "-m", "Release 0.180.0-alpha.10")
+        u.git(self.up, "tag", "-a", "rust-v0.180.0-alpha.10", "-m", "release")
+        self.commit("unmerged")
+        u.git(self.up, "tag", "rust-v0.190.0")
+        u.git(self.up, "switch", "main")
+        u.git(self.up, "tag", "rust-v0.180.0-alpha.9")
+        self.run_update()
+        version = "0.180.0-alpha.10.hearth.1"
+        for name in ("Cargo.toml", "Cargo.lock"):
+            self.assertIn(version, (self.repo / "codex-rs" / name).read_text())
+        self.assertFalse((self.repo / "unmerged").exists())
+        self.commit("post-alpha")
+        self.run_update()
+        self.assertTrue((self.repo / "post-alpha").exists())
+        self.assertIn(version, (self.repo / "codex-rs/Cargo.toml").read_text())
+        self.run_update(lambda *args: self.fail("unchanged release rebuilt"))
+        u.git(self.up, "tag", "rust-v0.180.0")
+        self.run_update()
+        self.assertIn(
+            "0.180.0+hearth.1", (self.repo / "codex-rs/Cargo.toml").read_text()
+        )
+
+    def test_tag_lookup_failure_does_not_block_main(self):
+        with mock.patch.object(u, "git", side_effect=OSError("offline")):
+            self.assertEqual(
+                u.next_version(self.repo, "remote", "HEAD", "0.180.0-alpha.1.hearth.1"),
+                "0.180.0-alpha.1.hearth.1",
+            )
+
     def test_failed_check(self):
         with self.assertRaisesRegex(RuntimeError, "failed test"):
             self.run_update(mock.Mock(side_effect=RuntimeError("failed test")))
