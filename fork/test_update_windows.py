@@ -48,6 +48,17 @@ class WindowsUpdateTest(unittest.TestCase):
         self.compile_fork.assert_not_called()
         self.assertEqual(u.active(self.root), self.old)
 
+    def test_transient_lock_retries_without_replacing_an_existing_package(self):
+        stage = mock.Mock()
+        stage.rename.side_effect = [PermissionError(), None]
+        with mock.patch.object(u.time, "sleep"):
+            u.promote(stage, self.root / self.sha)
+        self.assertEqual(stage.rename.call_count, 2)
+        stage.rename.side_effect = PermissionError()
+        with self.assertRaises(PermissionError):
+            u.promote(stage, self.old)
+        self.assertEqual(stage.rename.call_count, 3)
+
     def test_success_no_history_or_second_build(self):
         other = self.package("c" * 40)
         (other / ".fork-managed").unlink()

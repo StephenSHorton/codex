@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 import traceback
 from pathlib import Path
@@ -84,6 +85,18 @@ def retire(root):
             shutil.rmtree(package)
         except OSError as exc:
             print("Cleanup deferred", package.name, exc)
+
+
+def promote(staged, destination):
+    # Windows can briefly retain a handle to a just-tested executable.
+    for attempt in range(8):
+        try:
+            staged.rename(destination)
+            return
+        except PermissionError:
+            if attempt == 7 or destination.exists():
+                raise
+            time.sleep(min(0.1 * 2**attempt, 2))
 
 
 def select(root, package):
@@ -337,7 +350,7 @@ def package_build(root, repo, sha):
         if latest(root) != sha:
             raise RuntimeError("Fork moved during verification")
         (staged / ".fork-managed").touch()
-        staged.rename(root / sha)
+        promote(staged, root / sha)
     return root / sha
 
 
