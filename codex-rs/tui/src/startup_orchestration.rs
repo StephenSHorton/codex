@@ -128,14 +128,9 @@ pub(super) async fn run_main_inner(
         }
     };
 
-    // A stock external daemon cannot run this fork's completion checks.
-    if explicit_remote_endpoint.is_none()
-        && !cli.cloud.enabled
-        && !cli.agents_overview
-        && codex_home
-            .join(codex_config::completion_guard::FILE)
-            .is_file()
-    {
+    // Keep terminal plugins and the local thread writer in this process so
+    // exiting the terminal releases the conversation immediately.
+    if explicit_remote_endpoint.is_none() && !cli.cloud.enabled && !cli.agents_overview {
         cli.no_daemon = true;
     }
 

@@ -197,12 +197,12 @@ class UpdateTest(unittest.TestCase):
             self.run_update(candidate)
         self.unchanged()
 
-    def test_runtime_guard_failure_prevents_activation_and_push(self):
+    def test_runtime_turn_failure_prevents_activation_and_push(self):
         def fake_run(*args, **kwargs):
             if "--version" in args:
                 return "codex-cli 0.179.0-alpha.3.hearth.1"
-            if "hearth/guard_smoke.py" in args:
-                raise RuntimeError("guard did not intercept completion")
+            if "hearth/turn_smoke.py" in args:
+                raise RuntimeError("incorrect response")
 
         def candidate(repo, root, sha):
             package = self.build(repo, root, sha)
@@ -210,7 +210,7 @@ class UpdateTest(unittest.TestCase):
                 u.verify(repo, package)
             return package
 
-        with self.assertRaisesRegex(RuntimeError, "did not intercept"):
+        with self.assertRaisesRegex(RuntimeError, "incorrect response"):
             self.run_update(candidate)
         self.unchanged()
 

@@ -1465,7 +1465,6 @@ pub(crate) enum AppEvent {
 
     // An attached background thread can already have completed MCP startup.
     TerminalPlugin(ThreadId, crate::chatwidget::terminal_plugin::Event),
-    CompletionGuard(ThreadId, String),
     TerminalPluginWatch,
     CheckTerminalPluginConnection(ThreadId),
     TerminalPluginConnected(ThreadId),

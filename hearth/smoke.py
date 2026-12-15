@@ -89,10 +89,7 @@ class Model(BaseHTTPRequestHandler):
         n = len(calls)
         if title:
             item["content"][0]["text"] = "Fixture title"
-        elif n in (1, 4):
-            assert "Completion Guard v1" in str(data["input"])
-            if n == 4:
-                assert "Internal completion continuation" in str(data["input"])
+        elif n in (1, 2):
             item = {
                 "type": "function_call",
                 "namespace": "mcp__hearth",
@@ -101,43 +98,6 @@ class Model(BaseHTTPRequestHandler):
                 "call_id": f"call_{n}",
                 "id": f"fc_{n}",
             }
-        elif n == 2:
-            item["phase"] = "final_answer"
-            event(
-                "response.output_item.added",
-                output_index=0,
-                item=dict(item, content=[]),
-            )
-            event(
-                "response.output_text.delta",
-                item_id=item["id"],
-                output_index=0,
-                content_index=0,
-                delta="FalseSuccess",
-            )
-            item["content"][0]["text"] = "FalseSuccess"
-        elif n in (3, 6):
-            time.sleep(0.65)  # Allow a terminal frame while review is pending.
-            assert "Independent Completion Guard reviewer" in str(data)
-            assert not data.get("tools")
-            findings = (
-                []
-                if n == 6
-                else [
-                    {
-                        "requirement": "Status and waiting count",
-                        "evidence": "proposed",
-                        "gap": "Missing waiting count",
-                        "next_step": "Check waiting count",
-                    }
-                ]
-            )
-            item["content"][0]["text"] = json.dumps(
-                {
-                    "verdict": "incomplete" if findings else "complete",
-                    "findings": findings,
-                }
-            )
         elif last.get("role") == "user":
             prompt = last["content"][0]["text"]
             if prompt.startswith("Automatic Hearth notification"):
@@ -146,8 +106,8 @@ class Model(BaseHTTPRequestHandler):
                     "namespace": "mcp__hearth",
                     "name": "codex_inbox",
                     "arguments": "{}",
-                    "call_id": "call_2",
-                    "id": "fc_2",
+                    "call_id": f"call_{n}",
+                    "id": f"fc_{n}",
                 }
         event("response.output_item.done", output_index=0, item=item)
         event("response.completed", response=dict(response, output=[item]))
@@ -166,7 +126,7 @@ with (
     native = root / ".local/share/hearth-codex/current/bin/codex"
     native.parent.mkdir(parents=True)
     native.symlink_to(Path(shutil.which("codex")).resolve())
-    launcher = os.environ.get("HEARTH_GUARD_LAUNCHER")
+    launcher = os.environ.get("HEARTH_TEST_LAUNCHER")
     if launcher:
         # Exercise the installed wrapper in a disposable home. Hold only the
         # fixture update lock so the real background child exits before fetch.
@@ -187,7 +147,6 @@ with (
         "LANG": "en_US.UTF-8",
         "OPENAI_API_KEY": "local-test-only",
     }
-    (root / "completion-guard.toml").write_text('mode="standard"')
     (root / "config.toml").write_text(f"""
 model = "gpt-5.4"
 model_provider = "local-test"
@@ -289,17 +248,13 @@ status_line_provider = {{ server="hearth-status", tool="hearth_statusline" }}
 
     try:
         wait_for(lambda: b"FixtureDone" in screen, 60)
-        visible = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]", "", screen.decode(errors="replace"))
-        assert len(calls) == 6 and "FalseSuccess" not in visible
-        print("Visible activity", "Checking completion" in visible, flush=True)
-        assert "Checking completion" in visible, visible[-8000:]
+        assert len(calls) == 3
         if launcher:
             assert (local / "update.log").exists()
             print(
                 "Installed launcher scheduled background check and used",
                 native.resolve(),
             )
-        print("Embedded review withheld the premature final and recovered", flush=True)
         wait_for(
             lambda: (
                 "Test-Bridge · 5 waiting"
@@ -347,11 +302,9 @@ status_line_provider = {{ server="hearth-status", tool="hearth_statusline" }}
             "22222222-2222-4222-8222-222222222222"
         ]
         print("Automatic wake ended on its original delivery")
-        assert len(turns) == 3 and len(started) == 2, (turns, started)
-        assert [turns[0], turns[-1]] == [[t, "untyped"] for t in started]
-        assert turns[1][0] not in started and turns[1][1] == "untyped", turns
-        assert "FalseSuccess" not in files[0].read_text()
-        print("Continuation and Hearth wake had distinct untyped identities")
+        assert len(started) == 2
+        assert turns == [[t, "untyped"] for t in started], turns
+        print("Startup and Hearth wake had distinct untyped identities")
     finally:
         if child.poll() is None:
             stop_owned(child, "codex")

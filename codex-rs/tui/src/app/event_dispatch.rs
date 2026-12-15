@@ -2121,9 +2121,6 @@ impl App {
                         .on_plugin_enabled_set(cwd, plugin_id, enabled, result);
                 }
             }
-            AppEvent::CompletionGuard(id,msg) => {
-                if self.chat_widget.thread_id()==Some(id){ self.chat_widget.guard_activity(msg); }
-            }
             AppEvent::TerminalPluginWatch => {
                 if let Some((bin,args)) = codex_config::terminal_plugin::active().and_then(|p|p.watch.split_first()) {
                     let result = tui.with_restored(tui::TerminalHandoff::KeepScreen, || async {

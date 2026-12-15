@@ -364,8 +364,7 @@ impl ThreadView {
                 return;
             }
             // Accepted editor work keeps its order until this same editor returns.
-            AppEvent::CompletionGuard(..)
-            | AppEvent::TerminalPluginWatch
+            AppEvent::TerminalPluginWatch
             | AppEvent::TerminalPlugin(_, _)
             | AppEvent::CheckTerminalPluginConnection(_)
             | AppEvent::TerminalPluginConnected(_)

@@ -467,18 +467,6 @@ impl ToolRouter {
             ..
         } = call;
 
-        if crate::session::completion_guard::deny_repeat(
-            &session,
-            &step_context.turn,
-            &tool_name.name,
-            call_id.as_str(),
-            &payload.log_payload(),
-        )
-        .await
-        {
-            return Err(FunctionCallError::RespondToModel("External action already attempted. Inspect external state. Never repeat a confirmed action. Ask if authorization or outcome remains unclear.".into()));
-        }
-
         // Only async messages require this dispatch restriction; other tools'
         // exposure remains advertisement policy.
         if self.tool_mode == ToolMode::CodeModeOnly

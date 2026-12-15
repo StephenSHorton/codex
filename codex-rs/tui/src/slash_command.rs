@@ -66,7 +66,6 @@ pub enum SlashCommand {
     Usage,
     DebugConfig,
     Title,
-    Objective,
     TerminalPlugin,
     Statusline,
     Theme,
@@ -132,7 +131,6 @@ impl SlashCommand {
             SlashCommand::Usage => "view account usage or use a usage limit reset",
             SlashCommand::DebugConfig => "show config layers and requirement sources for debugging",
             SlashCommand::Title => "configure which items appear in the terminal title",
-            SlashCommand::Objective => "inspect completion or set off, standard or thorough",
             SlashCommand::TerminalPlugin => {
                 codex_config::terminal_plugin::active().map_or("", |p| &p.description)
             }
@@ -194,7 +192,6 @@ impl SlashCommand {
                 | SlashCommand::Model
                 | SlashCommand::Permissions
                 | SlashCommand::Title
-                | SlashCommand::Objective
                 | SlashCommand::TerminalPlugin
                 | SlashCommand::Statusline
                 | SlashCommand::Rename
@@ -335,7 +332,6 @@ impl SlashCommand {
             | SlashCommand::Apps
             | SlashCommand::Plugins
             | SlashCommand::Title
-            | SlashCommand::Objective
             | SlashCommand::TerminalPlugin
             | SlashCommand::Statusline
             | SlashCommand::AutoReview

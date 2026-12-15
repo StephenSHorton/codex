@@ -611,6 +611,15 @@ impl ContextManager {
                     history.record_retained_context(event);
                 }
                 RolloutItem::ResponseItem(response_item) => {
+                    // Older fork builds persisted private metadata as developer text.
+                    // Skip it on replay only, preserving the original fork offsets.
+                    if let ResponseItem::Message { role, content, .. } = &response_item.item
+                        && role == "developer"
+                        && let [ContentItem::InputText { text }] = content.as_slice()
+                        && text.starts_with("<completion-guard-v1>{")
+                    {
+                        continue;
+                    }
                     history.replay_annotated_item(response_item, truncation_policy);
                 }
                 RolloutItem::InterAgentCommunication(communication) => {

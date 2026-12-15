@@ -649,7 +649,6 @@ impl ChatWidget {
             SlashCommand::Title => {
                 self.open_terminal_title_setup();
             }
-            SlashCommand::Objective => self.objective(""),
             SlashCommand::TerminalPlugin => self.open_terminal_plugin(),
             SlashCommand::Statusline => {
                 self.open_status_line_setup();
@@ -896,9 +895,6 @@ impl ChatWidget {
             SlashCommand::Title => {
                 self.handle_terminal_title_command_args(trimmed);
                 self.app_event_tx.send(AppEvent::SettingsSelectionClosed);
-            }
-            SlashCommand::Objective if source == SlashCommandDispatchSource::Live => {
-                self.objective(trimmed)
             }
             SlashCommand::TerminalPlugin if source == SlashCommandDispatchSource::Live => {
                 self.terminal_plugin_command(trimmed)
@@ -1500,7 +1496,6 @@ impl ChatWidget {
             | SlashCommand::Import
             | SlashCommand::Hooks
             | SlashCommand::Title
-            | SlashCommand::Objective
             | SlashCommand::TerminalPlugin
             | SlashCommand::Statusline
             | SlashCommand::Config
