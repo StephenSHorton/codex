@@ -284,6 +284,7 @@ pub use update_action::UpdateAction;
 pub use update_action::get_update_action;
 mod update_prompt;
 mod update_versions;
+mod fork_update;
 mod updates;
 #[cfg(any(not(debug_assertions), test))]
 mod updates_cache;
@@ -1315,6 +1316,7 @@ async fn run_ratatui_app(
         prev_hook(info);
     }));
     let (mut tui, mut terminal_restore_guard, mut startup_draft) = startup_draft.into_parts();
+    fork_update::start(tui.frame_requester());
 
     #[cfg(not(debug_assertions))]
     {

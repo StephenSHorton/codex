@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import fcntl
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -49,6 +50,50 @@ def publish_status(root, text):
     tmp.write_text(f"{datetime.datetime.now().astimezone().isoformat()} {text}\n")
     tmp.replace(path)
     print(text, flush=True)
+
+
+def footer(root, state):
+    tmp = root / "update-state.new"
+    tmp.write_text(state + "\n")
+    tmp.replace(root / "update-state")
+
+
+def prune(root, *, include_legacy=False):
+    """Retire only complete fork packages. Defer if open files are unknown."""
+    active = (root / "current").resolve(strict=True)
+    if active.parent != root.resolve() or not (active / "bin/codex").is_file():
+        return
+    previous = root / "previous"
+    if previous.is_symlink() and previous.resolve().parent == root.resolve():
+        previous.unlink()
+    candidates = []
+    for path in root.iterdir():
+        if not re.fullmatch("[0-9a-f]{40}", path.name) or path.is_symlink():
+            continue
+        if path.resolve() == active or not (path / "bin/codex").is_file():
+            continue
+        if not include_legacy and not (path / ".fork-managed").is_file():
+            continue
+        try:
+            manifest = json.loads((path / "codex-package.json").read_text())
+        except (OSError, ValueError):
+            continue
+        if isinstance(manifest, dict) and manifest.get("entrypoint") == "bin/codex":
+            candidates.append(path)
+    if not candidates:
+        return
+    # One snapshot for all candidates. Include mapped executables and helpers.
+    opened = subprocess.run(
+        ["/usr/sbin/lsof", "-nP", "-u", str(os.getuid()), "-Fn"],
+        capture_output=True, text=True, errors="replace", timeout=30, check=True,
+    ).stdout
+    if not any(line.startswith("n/") for line in opened.splitlines()):
+        return
+    for path in candidates:
+        if str(path.resolve()) + "/" in opened:
+            continue
+        if path.resolve() != (root / "current").resolve(strict=True):
+            shutil.rmtree(path)
 
 
 def release_key(version):
@@ -347,6 +392,7 @@ def package_build(repo, root, sha, out):
             env=env,
         )
         verify(repo, staged)
+        (staged / ".fork-managed").touch()
         if not package.exists():
             staged.rename(package)
         else:
@@ -362,15 +408,22 @@ def update(root=ROOT, fork=FORK, upstream=UPSTREAM, builder=build):
         except BlockingIOError:
             return
         try:
+            if (root / "current/bin/codex").is_file():
+                try:
+                    prune(root)
+                except (OSError, subprocess.SubprocessError) as exc:
+                    print(f"Cleanup deferred: {exc}", flush=True)
             publish_status(root, "Checking fork and upstream main")
             repo, base, tip, sha = prepare(root, fork, upstream)
             active = root / "current"
             if active.resolve().name == sha and (active / "bin/codex").is_file():
+                footer(root, f"ready {sha}")
                 publish_status(root, f"Current {sha[:12]} includes upstream {tip[:12]}")
                 return
             publish_status(
                 root, f"Building and testing {sha[:12]} with upstream {tip[:12]}"
             )
+            footer(root, f"building {sha}")
             package = builder(repo, root, sha)
             if not os.access(package / "bin/codex", os.X_OK):
                 raise RuntimeError("Candidate package has no executable")
@@ -386,16 +439,14 @@ def update(root=ROOT, fork=FORK, upstream=UPSTREAM, builder=build):
                 git(repo, "push", fork, sha + ":refs/heads/main")
             if git(repo, "ls-remote", fork, "refs/heads/main").split()[0] != sha:
                 raise RuntimeError("Remote main changed. Keeping previous build")
-            links = [("current", package)]
-            if active.exists():
-                links.insert(0, ("previous", active.resolve()))
-            for name, target in links:
-                link = root / (name + ".new")
-                link.unlink(missing_ok=True)
-                link.symlink_to(target)
-                link.replace(root / name)
+            link = root / "current.new"
+            link.unlink(missing_ok=True)
+            link.symlink_to(package)
+            link.replace(active)
+            footer(root, f"ready {sha}")
             publish_status(root, f"Ready {sha[:12]} with upstream {tip[:12]}")
         except Exception as exc:
+            footer(root, "failed")
             publish_status(
                 root,
                 f"Update failed, keeping working build. See update.log. {type(exc).__name__}",
@@ -449,12 +500,6 @@ def launch(args):
                     "/sbin",
                 ]
             )
-            status = ROOT / "update-status"
-            if status.exists() and "Update failed" in status.read_text():
-                print(
-                    f"Last Codex update failed. See {ROOT / 'update.log'}",
-                    file=sys.stderr,
-                )
             env.update(
                 GIT_TERMINAL_PROMPT="0",
                 GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=15",
@@ -469,8 +514,11 @@ def launch(args):
                     stderr=out,
                     start_new_session=True,
                 )
-        except OSError as e:
-            print(f"Codex update unavailable: {e}", file=sys.stderr)
+        except OSError:
+            try:
+                footer(ROOT, "failed")
+            except OSError:
+                pass
     os.execv(binary, [str(binary), *args])
 
 

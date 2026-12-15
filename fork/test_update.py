@@ -104,8 +104,39 @@ class UpdateTest(unittest.TestCase):
             u.git(self.fork, "rev-parse", "main^2"), u.git(self.up, "rev-parse", "HEAD")
         )
         self.assertEqual((self.root / "current").resolve().name, sha)
-        self.assertEqual((self.root / "previous").resolve(), self.old)
+        self.assertFalse((self.root / "previous").is_symlink())
+        self.assertEqual((self.root / "update-state").read_text().strip(), f"ready {sha}")
         self.run_update(lambda *a: self.fail("unnecessary rebuild"))
+
+    def test_cleanup_only_unused_packages(self):
+        def package(letter):
+            path = self.build(None, self.root, letter * 40)
+            (path / "codex-package.json").write_text('{"entrypoint":"bin/codex"}')
+            (path / ".fork-managed").touch()
+            return path
+
+        current, live, stale, legacy = map(package, "abcd")
+        (legacy / ".fork-managed").unlink()
+        (self.root / "current").unlink()
+        (self.root / "current").symlink_to(current)
+        (self.root / "previous").symlink_to(stale)
+        external = self.root / ("f" * 40)
+        external.symlink_to(legacy)
+        with mock.patch.object(u.subprocess, "run") as listing:
+            listing.return_value.stdout = f"n{live}/bin/codex\n"
+            u.prune(self.root)
+            self.assertFalse(stale.exists())
+            self.assertTrue(legacy.exists())
+            self.assertFalse((self.root / "previous").is_symlink())
+            listing.return_value.stdout = ""
+            u.prune(self.root, include_legacy=True)
+            self.assertTrue(legacy.exists())
+            listing.return_value.stdout = f"n{live}/bin/codex\n"
+            u.prune(self.root, include_legacy=True)
+            self.assertFalse(legacy.exists())
+            self.assertTrue(external.is_symlink())
+            self.assertTrue(live.exists())
+            self.assertTrue(current.exists())
 
     def test_upstream_workspace_addition_keeps_fork_version_and_registry_pin(self):
         rust = self.up / "codex-rs"
@@ -231,6 +262,7 @@ class UpdateTest(unittest.TestCase):
 
         with self.assertRaisesRegex(RuntimeError, "Invalid Codex client version"):
             self.run_update(candidate)
+        self.assertEqual((self.root / "update-state").read_text().strip(), "failed")
         self.unchanged()
 
     def test_runtime_turn_failure_prevents_activation_and_push(self):
