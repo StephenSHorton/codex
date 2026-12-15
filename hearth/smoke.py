@@ -1,27 +1,42 @@
 """Exercise the installed Codex CLI against a disposable loopback Responses server."""
 
-from contextlib import ExitStack
-import sys
 import fcntl
 import json
 import os
-from pathlib import Path
 import pty
 import re
 import select
-import signal
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import threading
 import time
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 HEARTH = (
     Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else HERE.parent.parent / "hearth"
 )
+
+
+def stop_owned(proc, name, force=False):
+    if proc.poll() is not None:
+        return
+    rows = subprocess.check_output(
+        ["ps", "-axww", "-o", "pid=,uid=,comm="], text=True
+    ).splitlines()
+    if proc.poll() is not None:
+        return
+    if not proc.pid or not any(
+        row.split()[:2] == [str(proc.pid), str(os.getuid())] and name in row
+        for row in rows
+    ):
+        raise RuntimeError("Unexpected test process")
+    proc.kill() if force else proc.terminate()
 
 
 class Model(BaseHTTPRequestHandler):
@@ -58,33 +73,35 @@ class Model(BaseHTTPRequestHandler):
             )
 
         event("response.created", response=dict(response, status="in_progress"))
-        item = dict(
-            type="message",
-            id="msg_" + name,
-            role="assistant",
-            content=[dict(type="output_text", text="FixtureDone" + str(len(calls)))],
-        )
+        item = {
+            "type": "message",
+            "id": "msg_" + name,
+            "role": "assistant",
+            "content": [
+                {"type": "output_text", "text": "FixtureDone" + str(len(calls))}
+            ],
+        }
         last = json.loads(body)["input"][-1]
         if last.get("role") == "user":
             prompt = last["content"][0]["text"]
             if prompt == "FirstLocalTurn":
-                item = dict(
-                    type="function_call",
-                    namespace="mcp__hearth",
-                    name="status",
-                    arguments="{}",
-                    call_id="call_1",
-                    id="fc_1",
-                )
+                item = {
+                    "type": "function_call",
+                    "namespace": "mcp__hearth",
+                    "name": "status",
+                    "arguments": "{}",
+                    "call_id": "call_1",
+                    "id": "fc_1",
+                }
             elif prompt.startswith("Automatic Hearth notification"):
-                item = dict(
-                    type="function_call",
-                    namespace="mcp__hearth",
-                    name="codex_inbox",
-                    arguments="{}",
-                    call_id="call_2",
-                    id="fc_2",
-                )
+                item = {
+                    "type": "function_call",
+                    "namespace": "mcp__hearth",
+                    "name": "codex_inbox",
+                    "arguments": "{}",
+                    "call_id": "call_2",
+                    "id": "fc_2",
+                }
         event("response.output_item.done", output_index=0, item=item)
         event("response.completed", response=dict(response, output=[item]))
 
@@ -100,15 +117,15 @@ with (
     work.mkdir()
     (root / "temp").mkdir()
     (work / ".git").mkdir()
-    env = dict(
-        HOME=str(root),
-        CODEX_HOME=str(root),
-        PATH=os.environ["PATH"],
-        TERM="xterm-256color",
-        TMPDIR=str(root / "temp"),
-        LANG="en_US.UTF-8",
-        OPENAI_API_KEY="local-test-only",
-    )
+    env = {
+        "HOME": str(root),
+        "CODEX_HOME": str(root),
+        "PATH": os.environ["PATH"],
+        "TERM": "xterm-256color",
+        "TMPDIR": str(root / "temp"),
+        "LANG": "en_US.UTF-8",
+        "OPENAI_API_KEY": "local-test-only",
+    }
     (root / "config.toml").write_text(f"""
 model = "gpt-5.4"
 model_provider = "local-test"
@@ -167,11 +184,11 @@ status_line_provider = {{ server="hearth-status", tool="hearth_statusline" }}
         fixture = subprocess.Popen(["bun", "-"], stdin=source, cwd=HEARTH, env=env)
 
     def stop_fixture():
-        fixture.terminate()
+        stop_owned(fixture, "bun")
         try:
             fixture.wait(3)
         except subprocess.TimeoutExpired:
-            fixture.kill()
+            stop_owned(fixture, "bun", True)
             fixture.wait()
 
     cleanup.callback(stop_fixture)
@@ -219,6 +236,16 @@ status_line_provider = {{ server="hearth-status", tool="hearth_statusline" }}
     try:
         wait_for(lambda: b"FixtureDone" in screen)
         print("First local turn passed", flush=True)
+        wait_for(
+            lambda: (
+                "Test-Bridge · 5 waiting"
+                in re.sub(
+                    r"\x1b\[[0-9;?]*[a-zA-Z]", "", screen.decode(errors="replace")
+                )
+            ),
+            5,
+        )
+        print("Personal footer loaded")
         files = list((root / "sessions").rglob("rollout-*.jsonl"))
         assert len(files) == 1
         tid = json.loads(files[0].open().readline())["payload"]["id"]
@@ -240,9 +267,9 @@ status_line_provider = {{ server="hearth-status", tool="hearth_statusline" }}
         print("Custom status line loaded")
     finally:
         if child.poll() is None:
-            os.killpg(child.pid, signal.SIGTERM)
+            stop_owned(child, "codex")
             try:
                 child.wait(3)
             except subprocess.TimeoutExpired:
-                os.killpg(child.pid, signal.SIGKILL)
+                stop_owned(child, "codex", True)
                 child.wait()

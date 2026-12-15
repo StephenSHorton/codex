@@ -71,12 +71,11 @@ impl ChatComposer {
         if !self.footer.hearth_ready || width < 8 {
             return None;
         }
-        // Use the same gate and ember as Hearth's terminal plugin.
-        let mut badge = Line::from("⛩".fg(ratatui::style::Color::Rgb(226, 112, 58)));
-        if width >= 40 {
-            badge.push_span(" Hearth".dim());
-        }
-        Some(badge)
+        Some(self.footer.hearth_badge.line(width))
+    }
+
+    pub(crate) fn set_hearth_badge(&mut self, badge: crate::chatwidget::hearth::Badge) {
+        self.footer.hearth_badge = badge;
     }
 
     pub(crate) fn set_status_line_enabled(&mut self, enabled: bool) -> bool {
@@ -198,6 +197,11 @@ impl ChatComposer {
         {
             let width = badge.width() as u16;
             let slot = Rect::new(area.right() - width, area.bottom() - 1, width, 1);
+            if self.footer.hearth_badge.pulsing()
+                && let Some(requester) = &self.frame_requester
+            {
+                requester.schedule_frame_in(std::time::Duration::from_millis(60));
+            }
             self.footer.hearth_area.set(Some(slot));
             ratatui::widgets::Widget::render(badge, slot, buf);
             area.width = area.width.saturating_sub(width + 2);

@@ -649,6 +649,7 @@ impl ChatWidget {
             SlashCommand::Title => {
                 self.open_terminal_title_setup();
             }
+            SlashCommand::Hearth => self.open_hearth(),
             SlashCommand::Statusline => {
                 self.open_status_line_setup();
             }
@@ -1492,6 +1493,7 @@ impl ChatWidget {
             | SlashCommand::Import
             | SlashCommand::Hooks
             | SlashCommand::Title
+            | SlashCommand::Hearth
             | SlashCommand::Statusline
             | SlashCommand::Config
             | SlashCommand::Theme

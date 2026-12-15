@@ -105,32 +105,7 @@ impl ChatWidget {
         {
             return false;
         }
-        let items = [
-            ("Home", "Open your dashboard", "https://app.hearth.cards/"),
-            (
-                "Talk",
-                "Open conversations and channels",
-                "https://app.hearth.cards/talk",
-            ),
-        ]
-        .into_iter()
-        .map(|(name, description, url)| SelectionItem {
-            name: name.into(),
-            description: Some(description.into()),
-            actions: vec![Box::new(move |tx| {
-                tx.send(AppEvent::OpenUrlInBrowser { url: url.into() })
-            })],
-            dismiss_on_select: true,
-            ..Default::default()
-        })
-        .collect();
-        self.show_selection_view(SelectionViewParams {
-            title: Some("⛩ Hearth".into()),
-            subtitle: Some("Open app.hearth.cards in your browser".into()),
-            items,
-            footer_hint: Some(standard_popup_hint_line()),
-            ..SelectionViewParams::picker()
-        });
+        self.open_hearth();
         true
     }
 

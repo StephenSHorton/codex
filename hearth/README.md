@@ -30,7 +30,16 @@ export PATH="$PWD/target/hearth-package/bin:$PATH"
 codex --version
 ```
 
-Configure the personal Hearth server as described below. Keep your usual fields selected in `/statusline`. When the local `hearth` MCP server reports ready, the fork shows ⛩ Hearth at the right edge of the status line. Narrow terminals show just the gate. In terminals with mouse support, click the gate or label to open a menu for Home and Talk on app.hearth.cards. Press Esc to return to the draft. The badge indicates MCP startup succeeded. It does not verify sign-in, unread counts or notification delivery.
+Configure the personal Hearth server with wake support as described below. Keep your usual fields in `/statusline`. The right edge shows the gate with your Hearth accent, session name, waiting count and lead roles as space permits. The number next to the gate counts pending messages. A rising waiting count adds an arrow until you open the panel. The count refreshes every minute without starting a model turn.
+
+Click the badge or type `/hearth` to view messages, waiting items and cards. Select a row to inspect it. Changes require confirmation and remain subject to Hearth permissions. Esc returns to the draft. Home and Talk open the hosted app.
+
+## Background updates on Stephen’s Mac
+
+The installed launcher runs the current package immediately. Interactive starts also run a detached check in `~/.local/share/hearth-codex/updater-checkout`. Concurrent checks share one lock. The updater merges OpenAI main into StephenSHorton/codex main, builds the CLI and both companions, runs focused TUI tests, packages the CLI and tests the status provider and a synthetic wake. It pushes a normal merge only after verification and switches the current link for the next launch. The previous package remains available. The working checkout is independent.
+
+Run `codex-fork status` to see the active commit and last check, or `codex-fork update` to run a check in the foreground. Background output goes to `~/.local/share/hearth-codex/update.log`. Conflicts, offline checks and failed builds leave the current package in place. This setup needs GitHub push access to the fork, Apple silicon, Rust, Python 3, Bun and the built helper in `~/projects/hearth-wake`. The launcher uses a copy of `hearth/update.py` under the package directory. Refresh that copy when changing updater logic. Run its local Git tests with `cd hearth && python3 -B -m unittest test_update`.
+
 
 If you previously selected the plugin and want the built-in fields again, remove only `status_line_provider` from `[tui]` and restart the CLI. You can use either layout with the native badge.
 
@@ -61,7 +70,7 @@ Restart Codex. The default order is name, folder, model, effort and state. To ch
 HEARTH_STATUS_FIELDS=folder,model,state,id codex
 ```
 
-The footer uses local Codex fields. It does not connect to a Hearth account or show unread counts. Remove the provider setting and restore your previous status line settings to switch back.
+This optional status line provider uses local Codex fields. It does not connect to a Hearth account or show unread counts. Remove the provider setting and restore your previous status line settings to switch back.
 
 ## Enable personal notifications separately
 

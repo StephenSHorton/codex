@@ -26,6 +26,7 @@ async function rpc(name, args) {
     waiting = [];
     return { ok: true };
   }
+  if (name === "own_waiting") return { ok: true, total: 5, items: [] };
   if (name === "own_status") return { ok: true, computer: "TestLocal" };
   return { ok: true };
 }

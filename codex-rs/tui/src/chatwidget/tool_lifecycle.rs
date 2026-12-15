@@ -244,6 +244,16 @@ impl ChatWidget {
         else {
             return;
         };
+        if invocation.server == "hearth" && invocation.environment_id.is_none() {
+            self.hearth_tool_finished(
+                &invocation.tool,
+                result
+                    .as_ref()
+                    .ok()
+                    .map(|r| r.content.as_slice())
+                    .unwrap_or_default(),
+            );
+        }
 
         if invocation.is_computer_activity() {
             let call = history_cell::new_active_mcp_tool_call(

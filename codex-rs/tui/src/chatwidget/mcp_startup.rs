@@ -226,7 +226,7 @@ impl ChatWidget {
                 .as_ref()
                 .is_some_and(|round| round.get(&key) == Some(&McpStartupStatus::Starting))
         {
-            self.bottom_pane.set_hearth_ready(true);
+            self.set_hearth_connection(true);
         }
     }
 
@@ -236,8 +236,7 @@ impl ChatWidget {
         notification: McpServerStatusUpdatedNotification,
     ) {
         if notification.name == "hearth" && notification.environment_id.is_none() {
-            self.bottom_pane
-                .set_hearth_ready(notification.status == McpServerStartupState::Ready);
+            self.set_hearth_connection(notification.status == McpServerStartupState::Ready);
         }
         if notification.status == McpServerStartupState::Ready
             && let Some(footer) = &self.statusline_read

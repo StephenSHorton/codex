@@ -1323,9 +1323,9 @@ fn hearth_badge_reserves_the_bottom_right_only_when_ready() {
         composer.render_status_surface(area, &mut buf, options);
         let painted = frame(&buf);
         assert_eq!(painted.contains("⛩"), width >= 8);
-        assert_eq!(painted.contains("Hearth"), width >= 40);
+        assert_eq!(painted.contains("no name"), width >= 40);
         if width >= 40 {
-            assert_eq!(buf[(width - 1, 1)].symbol(), "h");
+            assert_eq!(buf[(width - 1, 1)].symbol(), "e");
             assert!(painted.contains("MODEL"));
         }
         composer.set_hearth_ready(false);

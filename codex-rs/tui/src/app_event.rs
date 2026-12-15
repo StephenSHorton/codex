@@ -1460,6 +1460,7 @@ pub(crate) enum AppEvent {
     PluginInstallAuthAbandon,
 
     // An attached background thread can already have completed MCP startup.
+    Hearth(ThreadId, crate::chatwidget::hearth::Event),
     CheckHearthConnection(ThreadId),
     HearthConnected(ThreadId),
 

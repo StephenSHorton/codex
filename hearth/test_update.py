@@ -1,0 +1,128 @@
+"""Exercise real merges and pushes against disposable local repositories."""
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import update as u
+
+
+class UpdateTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        self.up = self.root / "source"
+        self.fork = self.root / "fork.git"
+        u.run("git", "init", "-q", "-b", "main", self.up, cwd=self.root)
+        self.commit("base")
+        u.git(self.up, "clone", "--bare", ".", self.fork)
+        self.base = u.git(self.up, "rev-parse", "HEAD")
+        self.commit("upstream")
+        self.old = self.build(None, self.root, "old")
+        (self.root / "current").symlink_to(self.old)
+        self.repo = self.root / "updater-checkout"
+        u.run("git", "init", "-q", self.repo, cwd=self.root)
+        for repo in [self.up, self.repo]:
+            u.git(repo, "config", "user.name", "Test")
+            u.git(repo, "config", "user.email", "test@example.org")
+
+    def commit(self, name):
+        (self.up / name).write_text(name)
+        u.git(self.up, "add", name)
+        u.git(
+            self.up,
+            "-c",
+            "user.email=test@example.org",
+            "-c",
+            "user.name=Test",
+            "commit",
+            "-m",
+            name,
+        )
+
+    def build(self, repo, root, sha):
+        package = root / sha
+        (package / "bin").mkdir(parents=True)
+        binary = package / "bin/codex"
+        binary.write_text("#!/bin/sh\nexit 0\n")
+        binary.chmod(0o755)
+        return package
+
+    def run_update(self, builder=None):
+        u.update(self.root, self.fork.as_uri(), self.up.as_uri(), builder or self.build)
+
+    def unchanged(self):
+        self.assertEqual((self.root / "current").resolve(), self.old)
+        self.assertEqual(u.git(self.fork, "rev-parse", "main"), self.base)
+
+    def test_publish_after_build_and_skip_when_current(self):
+        self.run_update()
+        sha = u.git(self.fork, "rev-parse", "main")
+        self.assertEqual(u.git(self.fork, "rev-parse", "main^1"), self.base)
+        self.assertEqual(
+            u.git(self.fork, "rev-parse", "main^2"), u.git(self.up, "rev-parse", "HEAD")
+        )
+        self.assertEqual((self.root / "current").resolve().name, sha)
+        self.assertEqual((self.root / "previous").resolve(), self.old)
+        self.run_update(lambda *a: self.fail("unnecessary rebuild"))
+
+    def test_failed_check(self):
+        with self.assertRaisesRegex(RuntimeError, "failed test"):
+            self.run_update(mock.Mock(side_effect=RuntimeError("failed test")))
+        self.unchanged()
+
+    def test_parallel_launch(self):
+        with (self.root / "update.lock").open("a") as lock:
+            u.fcntl.flock(lock, u.fcntl.LOCK_EX)
+            self.run_update()
+        self.unchanged()
+
+    def test_fork_moves(self):
+        def move(*args):
+            u.git(self.up, "push", self.fork, "HEAD:main")
+            return self.build(*args)
+
+        with self.assertRaisesRegex(RuntimeError, "Fork moved"):
+            self.run_update(move)
+        self.assertEqual((self.root / "current").resolve(), self.old)
+        self.assertEqual(
+            u.git(self.fork, "rev-parse", "main"), u.git(self.up, "rev-parse", "HEAD")
+        )
+
+    def test_conflict(self):
+        u.git(self.up, "switch", "-c", "other", self.base)
+        (self.up / "upstream").write_text("different")
+        u.git(self.up, "add", "upstream")
+        u.git(self.up, "commit", "-m", "fork")
+        u.git(self.up, "push", self.fork, "HEAD:main")
+        self.base = u.git(self.up, "rev-parse", "HEAD")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.run_update()
+        self.unchanged()
+        self.assertFalse(u.git(self.repo, "status", "--porcelain"))
+
+    def test_dirty_checkout(self):
+        (self.repo / "untracked").touch()
+        with self.assertRaisesRegex(RuntimeError, "has edits"):
+            self.run_update()
+        self.unchanged()
+        self.assertTrue((self.repo / "untracked").exists())
+
+    def test_launch_resolves_working_build_before_detaching(self):
+        with (
+            mock.patch.object(u, "ROOT", self.root),
+            mock.patch.object(u.sys.stdin, "isatty", return_value=True),
+            mock.patch.object(u.subprocess, "Popen") as start,
+            mock.patch.object(u.os, "execv") as execute,
+        ):
+            u.launch(["resume", "--last"])
+            self.assertTrue(start.call_args.kwargs["start_new_session"])
+            self.assertEqual(start.call_args.args[0][-1], "update")
+            binary = self.old / "bin/codex"
+            execute.assert_called_once_with(binary, [str(binary), "resume", "--last"])
+            start.reset_mock()
+            u.launch(["queue"])
+            start.assert_not_called()

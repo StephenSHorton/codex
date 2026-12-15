@@ -2100,6 +2100,11 @@ impl App {
                         .on_plugin_enabled_set(cwd, plugin_id, enabled, result);
                 }
             }
+            AppEvent::Hearth(id, action) => {
+                if self.chat_widget.thread_id() == Some(id) {
+                    self.chat_widget.hearth_event(id, action, app_server.request_handle());
+                }
+            }
             AppEvent::CheckHearthConnection(id) => {
                 if self.chat_widget.thread_id() == Some(id) {
                     self.check_hearth_connection(app_server, id);

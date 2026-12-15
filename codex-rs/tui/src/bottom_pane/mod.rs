@@ -2942,6 +2942,11 @@ impl BottomPane {
         self.composer.hearth_area()
     }
 
+    pub(crate) fn set_hearth_badge(&mut self, badge: crate::chatwidget::hearth::Badge) {
+        self.composer.set_hearth_badge(badge);
+        self.request_redraw();
+    }
+
     pub(crate) fn set_hearth_ready(&mut self, ready: bool) {
         if self.composer.set_hearth_ready(ready) {
             self.request_redraw();

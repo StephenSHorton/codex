@@ -66,6 +66,7 @@ pub enum SlashCommand {
     Usage,
     DebugConfig,
     Title,
+    Hearth,
     Statusline,
     Theme,
     #[strum(to_string = "pets", serialize = "pet")]
@@ -130,6 +131,7 @@ impl SlashCommand {
             SlashCommand::Usage => "view account usage or use a usage limit reset",
             SlashCommand::DebugConfig => "show config layers and requirement sources for debugging",
             SlashCommand::Title => "configure which items appear in the terminal title",
+            SlashCommand::Hearth => "open the Hearth dashboard",
             SlashCommand::Statusline => "configure which items appear in the status line",
             SlashCommand::Theme => "choose a syntax highlighting theme",
             SlashCommand::Pets => "choose or hide the terminal pet",
@@ -322,6 +324,7 @@ impl SlashCommand {
             | SlashCommand::Apps
             | SlashCommand::Plugins
             | SlashCommand::Title
+            | SlashCommand::Hearth
             | SlashCommand::Statusline
             | SlashCommand::AutoReview
             | SlashCommand::Feedback

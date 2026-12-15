@@ -818,6 +818,7 @@ impl ChatComposer {
                 labeled_status_line: Default::default(),
                 status_line_area: std::cell::Cell::default(),
                 hearth_area: Default::default(),
+                hearth_badge: Default::default(),
                 hearth_ready: false,
                 status_line_enabled: false,
                 side_conversation_context_label: None,

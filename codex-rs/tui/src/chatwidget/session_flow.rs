@@ -174,7 +174,8 @@ impl ChatWidget {
         let connector_scope_changed = previous_thread_id != Some(session.thread_id) || cwd_changed;
         self.thread_id = Some(session.thread_id);
         if previous_thread_id != self.thread_id {
-            self.bottom_pane.set_hearth_ready(false);
+            self.hearth = Default::default();
+            self.set_hearth_connection(false);
         }
         if (previous_thread_id != self.thread_id || self.read_only_history)
             && !session.read_only_history
