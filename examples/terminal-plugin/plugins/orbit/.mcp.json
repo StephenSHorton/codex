@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "orbit": {
+      "command": "python3",
+      "args": ["-I", "./server.py"],
+      "cwd": "."
+    }
+  }
+}

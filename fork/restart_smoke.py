@@ -114,7 +114,7 @@ stream_max_retries = 0
 trust_level = "trusted"
 """)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    packages = root / ".local/share/hearth-codex"
+    packages = root / ".local/share/codex-fork"
     current = packages / "current"
     # Use distinct inodes so a relaunch of the stale executable fails the test.
     native = Path(shutil.which("codex")).resolve()

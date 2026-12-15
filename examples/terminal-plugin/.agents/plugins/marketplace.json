@@ -1,0 +1,9 @@
+{
+  "name": "terminal-examples",
+  "plugins": [
+    {
+      "name": "orbit",
+      "source": { "source": "local", "path": "./plugins/orbit" }
+    }
+  ]
+}

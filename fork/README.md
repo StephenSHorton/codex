@@ -1,0 +1,53 @@
+# Codex fork for Apple silicon
+
+## Terminal extensions
+
+An enabled plugin can add a footer, dashboard, commands, notifications and a status provider. The CLI accepts one terminal extension per local process. Relaunch after enabling or disabling one. See the [standalone example and isolated test](../examples/terminal-plugin/) for a complete implementation. No extension, helper or third-party account is required to build or update Codex.
+
+Alongside the plugin manifest, supply `.codex-plugin/terminal.json` with version 1, a lowercase command, description, title, mark, emptyLabel, counterLabel, server, renderer, poll, pollArgs and renderTool. Both server names must belong to the plugin. The host calls poll periodically and sends the returned JSON rows to renderTool as poll. On open, it includes the selected section, recent events and a queries object keyed by each requested tool. Return JSON in a text content block with badge (name and count), subtitle and rows. An action supplies label, tool and args. The host confirms actions and restricts them to the plugin service. The renderer can also handle command arguments. Use a read-only poll and renderer. Only install trusted plugins, since local plugins can run programs as your user.
+
+The manifest supplies the incoming tool and field, refresh triggers, sections, links and optional watch command. A renderer can return optional badge text in `detail` (older renderers use `lead`). The service owns the meaning of notifications and actions. On Unix, the optional `socket` and `receiptField` enable a short-lived receipt for typed input or confirmed panel actions. Services must validate their peer and bind receipts to the thread and turn. An automatic wake is never proof of typed input.
+
+## Build and check
+
+For a development build, follow the [source build instructions](../docs/install.md) and use this checkout’s pinned Rust toolchain. The updater uses Python 3.11+, Git, curl, Rust, ripgrep and the Apple command-line tools. It verifies the pinned V8 downloads and builds the CLI, code mode host and exec server. The extension fixture uses only Python’s standard library and loopback services.
+
+From the repository root, run the following with a native fork binary on PATH.
+
+```sh
+(cd fork && python3 -B -m unittest test_update)
+python3 -B examples/terminal-plugin/smoke.py
+python3 -B fork/turn_smoke.py
+python3 -B fork/ultracode_smoke.py
+python3 -B fork/restart_smoke.py
+```
+
+Add `--long-handoff` to the example smoke test to keep a writer lock for 65 seconds. All runtime checks use disposable homes.
+
+## Local resumes and client version
+
+Use `/restart` in an idle local conversation to reopen it in the same terminal. The installed fork picks up the build already selected by the updater. It does not wait for an update or replay your startup prompt. An empty unsaved session starts fresh. Finish active work and save or clear pending drafts first. Remote, read-only and ephemeral sessions stay open.
+
+Local interactive sessions run the embedded server so exiting the terminal releases the conversation. The stock daemon normally keeps an idle conversation for a minute after its last client disconnects. The fork checks once a second while the locked root conversation is displayed, including after that minute. It follows the normal resume path while the same locked view is still displayed. The original writer keeps control until it releases the lock. You can also press R to retry or F to fork.
+
+The updater follows OpenAI main on every check, including commits after the latest release. It uses the newest eligible Rust tag (including alphas) to label the build when the tag or the base of its release commit is in upstream main. A new tag can trigger a version update even when main has not moved. If tag discovery fails, main keeps updating with the existing version. Codex uses the numeric version when fetching the model catalog. The updater verifies the packaged version before switching builds. Use `codex-fork status` for the exact commits.
+
+## Background updater
+
+The launcher selects the working package immediately. Interactive starts schedule a detached check under a lock. The updater uses a separate checkout, merges upstream without rewriting history, and verifies the package with the example plugin and ordinary turn tests before pushing to the fork and switching `current`. Existing processes keep their binary. Failed checks leave the previous working build active.
+
+For an existing installation, keep the directory containing `current`, `previous`, and `update.py`. Replace only its copy of `update.py` with [this script](update.py) when the new sources are on the remote fork. Existing launcher paths, settings, plugins and sessions stay in place. The directory must be directly under `~/.local/share`. Run `codex-fork status` to check the active commit.
+
+For a new installation the default directory is `~/.local/share/codex-fork`. The updater requires Git push access to StephenSHorton/codex, a configured Git author, and an SSH setup suitable for background fetches. The first update can publish an upstream merge to the fork. Review the remote constants before using this on another fork. Run these commands only on a fresh installation with no conflicting launchers.
+
+```sh
+set -eu
+root="$HOME/.local/share/codex-fork"
+mkdir -p "$root" "$HOME/.local/bin"
+install -m 644 fork/update.py "$root/update.py"
+/opt/homebrew/bin/python3 -I "$root/update.py" update
+install -m 755 fork/codex "$HOME/.local/bin/codex"
+install -m 755 fork/codex-fork "$HOME/.local/bin/codex-fork"
+```
+
+Add `~/.local/bin` to PATH. Use `codex-fork update` for a foreground check. Background output goes to `update.log` in the installation directory.

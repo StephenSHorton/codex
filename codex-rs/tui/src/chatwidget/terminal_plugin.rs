@@ -11,7 +11,6 @@ fn spec() -> &'static Extension {
             empty_label: "example".into(),
             counter_label: "pending".into(),
             links: vec![["Info".into(), "https://example.org".into()]],
-            receipt_field: "hearthReceipt".into(),
             ..Default::default()
         };
         #[cfg(not(test))]
@@ -58,7 +57,7 @@ pub(crate) struct Badge {
     name: String,
     messages: u64,
     held: bool,
-    lead: String,
+    detail: String,
     accent: Value,
     rose: bool,
     pulse: Option<Instant>,
@@ -84,18 +83,21 @@ impl Badge {
         self.messages = messages;
         self.held = row["held"] == true;
         self.accent = row["accent"].clone();
-        self.lead = text(row, "lead");
+        // Earlier v1 renderers supplied this optional footer text as "lead".
+        self.detail = field(row, &["detail", "lead"]);
     }
     fn color(&self) -> Color {
         let light = crate::terminal_palette::default_bg()
             .map(|(r, g, b)| u32::from(r) * 299 + u32::from(g) * 587 + u32::from(b) * 114 > 128000)
             .unwrap_or(self.accent["mode"] == "light");
         let hex = text(&self.accent, if light { "light" } else { "dark" });
-        let n = hex
+        let Some(n) = hex
             .strip_prefix('#')
             .and_then(|x| x.get(..6))
             .and_then(|x| u32::from_str_radix(x, 16).ok())
-            .unwrap_or(0xe2703a);
+        else {
+            return crate::style::accent_color();
+        };
         Color::Rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
     }
     pub(crate) fn pulsing(&self) -> bool {
@@ -151,9 +153,9 @@ impl Badge {
         if tail.width() + line.width() <= budget {
             line.extend(tail.spans);
         }
-        if !self.lead.is_empty() && self.lead.width() + line.width() + 3 <= budget {
+        if !self.detail.is_empty() && self.detail.width() + line.width() + 3 <= budget {
             line.push_span(" · ".dim());
-            line.push_span(self.lead.clone().fg(color));
+            line.push_span(self.detail.clone().fg(color));
         }
         line
     }
@@ -246,12 +248,13 @@ async fn rpc(
     }
     Ok(rows)
 }
-// The helper checks the connecting process through the kernel. A random, single-use
-// receipt links that socket to this thread's personal MCP session. Neither the
+// The plugin service verifies the connecting process. A random, single-use
+// receipt links that socket to this thread's MCP session. Neither the
 // prompt nor a model-generated tool argument participates in this exchange.
 #[cfg(unix)]
 async fn witness(
     path: &std::path::Path,
+    receipt_field: &str,
     id: ThreadId,
     turn: &str,
     action: Option<&Action>,
@@ -274,7 +277,7 @@ async fn witness(
         if serde_json::from_str::<Value>(&line).ok()?["ok"] != true {
             return None;
         }
-        Some((stream, json!({(spec().receipt_field.clone()):ticket})))
+        Some((stream, json!({(receipt_field):ticket})))
     })
     .await
     .ok()
@@ -302,7 +305,7 @@ impl ChatWidget {
         let Some(path) = self.terminal_plugin_socket() else {
             return;
         };
-        let Some((line, meta)) = witness(&path, id, turn, None).await else {
+        let Some((line, meta)) = witness(&path, &spec().receipt_field, id, turn, None).await else {
             return;
         };
         self.terminal_plugin.input = Some((turn.to_string(), line));
@@ -563,7 +566,14 @@ impl ChatWidget {
                     let _guard = notes.lock().await;
                     #[cfg(unix)]
                     let proof = if let Some(path) = socket {
-                        witness(&path, id, &Uuid::new_v4().to_string(), Some(&action)).await
+                        witness(
+                            &path,
+                            &spec().receipt_field,
+                            id,
+                            &Uuid::new_v4().to_string(),
+                            Some(&action),
+                        )
+                        .await
                     } else {
                         None
                     };
@@ -812,54 +822,88 @@ mod tests {
         badge.update(&json!({"count":6}), true);
         assert!(!badge.line(100).to_string().contains('↑'));
     }
+
+    #[test]
+    fn optional_badge_detail_supports_existing_renderers() {
+        let mut badge = Badge::default();
+        for row in [
+            json!({"count":0, "lead":"Build"}),
+            json!({"count":0, "detail":"Build", "lead":"Old"}),
+        ] {
+            badge.update(&row, false);
+            assert_eq!(badge.line(100).to_string(), "◆ example · Build");
+        }
+    }
+
     #[cfg(unix)]
     #[tokio::test]
-    async fn native_receipt_crosses_real_helper_socket() -> anyhow::Result<()> {
-        let Some(helper) = std::env::var_os("HEARTH_TEST_CHECKOUT") else {
-            return Ok(());
-        };
-        let dir = tempfile::Builder::new()
-            .prefix("hearth-test-")
-            .tempdir_in("/tmp")?;
-        let bin = dir.path().join(".local/share/hearth-codex/current/bin");
-        std::fs::create_dir_all(&bin)?;
-        std::os::unix::fs::symlink(std::env::current_exe()?, bin.join("codex"))?;
-        let mut child = tokio::process::Command::new("bun")
-            .current_dir(helper)
-            .env("HOME", dir.path())
-            .env("HEARTH_HOME", dir.path())
-            .arg("apps/helper/test/fixtures/codex-native.ts")
-            .spawn()?;
-        let socket = dir.path().join("helper.sock");
-        for _ in 0..200 {
-            if socket.exists() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+    async fn native_receipts_bind_turns_and_panel_actions_to_the_configured_field()
+    -> anyhow::Result<()> {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        // Keep the Unix socket path short even on macOS.
+        let dir = tempfile::tempdir_in("/tmp")?;
+        let socket = dir.path().join("plugin.sock");
+        let listener = tokio::net::UnixListener::bind(&socket)?;
         let id = ThreadId::new();
-        let turn = Uuid::new_v4().to_string();
-        let (line, meta) = witness(&socket, id, &turn, None)
-            .await
-            .expect("verified native process");
-        std::fs::write(
-            dir.path().join("meta"),
-            json!({"thread":id.to_string(),"turn":turn,"receipt":meta["hearthReceipt"]})
-                .to_string(),
-        )?;
-        for _ in 0..200 {
-            if dir.path().join("ok").exists() {
-                break;
+        let action = Action {
+            label: "Archive".into(),
+            tool: "archive".into(),
+            args: json!({"item": 12}),
+            input: None,
+            path: None,
+        };
+        let mut tickets = std::collections::HashSet::new();
+        for (panel, accept) in [(None, true), (Some(&action), true), (None, false)] {
+            let turn = Uuid::new_v4().to_string();
+            let service = async {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut line = String::new();
+                BufReader::new(&mut stream)
+                    .read_line(&mut line)
+                    .await
+                    .unwrap();
+                let request: Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(request["kind"], "codex-enter");
+                assert_eq!(request["thread"], id.to_string());
+                assert_eq!(request["turn"], turn);
+                assert_eq!(
+                    request.get("panel").cloned(),
+                    panel.map(|_| json!({"tool":"archive","args":{"item":12}}))
+                );
+                let ticket = request["ticket"].as_str().unwrap().to_owned();
+                assert!(tickets.insert(Uuid::parse_str(&ticket).unwrap()));
+                let reply = json!({"ok": accept});
+                stream
+                    .write_all(format!("{reply}\n").as_bytes())
+                    .await
+                    .unwrap();
+                (stream, ticket)
+            };
+            let ((mut peer, ticket), proof) = tokio::time::timeout(Duration::from_secs(3), async {
+                tokio::join!(
+                    service,
+                    witness(&socket, "exampleReceipt", id, &turn, panel)
+                )
+            })
+            .await?;
+            if accept {
+                let (line, metadata) = proof.expect("accepted receipt");
+                assert_eq!(metadata, json!({"exampleReceipt": ticket}));
+                assert_eq!(
+                    peer.try_read(&mut [0]).unwrap_err().kind(),
+                    std::io::ErrorKind::WouldBlock
+                );
+                drop(line);
+            } else {
+                assert!(proof.is_none());
             }
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            use tokio::io::AsyncReadExt;
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(1), peer.read(&mut [0])).await??,
+                0
+            );
         }
-        drop(line);
-        assert!(
-            tokio::time::timeout(Duration::from_secs(8), child.wait())
-                .await??
-                .success()
-        );
-        assert!(dir.path().join("ok").exists());
         Ok(())
     }
 }

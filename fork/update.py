@@ -7,16 +7,24 @@ import fcntl
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import tomllib
 from pathlib import Path
 
-ROOT = Path.home() / ".local/share/hearth-codex"
+
+def installation_root(script, home):
+    # An installed copy stays beside its existing packages and updater state,
+    # including installations created before the directory was renamed.
+    share = home / ".local/share"
+    return script.parent if script.parent.parent == share else share / "codex-fork"
+
+
+ROOT = installation_root(Path(__file__).resolve(), Path.home())
 FORK = "git@github.com:StephenSHorton/codex.git"
 UPSTREAM = "https://github.com/openai/codex.git"
-HELPER = Path.home() / "projects/hearth-wake"
 TARGET = "aarch64-apple-darwin"
 
 
@@ -57,7 +65,7 @@ def release_key(version):
 def next_version(repo, upstream, tip, current):
     # A release commit lives off main. Read just its commit object separately
     # so a shallow tag fetch can never truncate the updater's main history.
-    base = re.split(r"[.+]hearth\.", current)[0]
+    base = re.split(r"[.+]fork\.", current)[0]
     floor = release_key(base)
     if not floor:
         return current
@@ -95,7 +103,7 @@ def next_version(repo, upstream, tip, current):
                     and ancestor(repo, parents[0], tip)
                 )
             if eligible:
-                return version + (".hearth.1" if "-" in version else "+hearth.1")
+                return version + (".fork.1" if "-" in version else "+fork.1")
     except (OSError, subprocess.CalledProcessError) as error:
         print(
             f"Version lookup failed ({type(error).__name__}), continuing main with {current}",
@@ -246,16 +254,24 @@ def verify(repo, package):
         if version != f"codex-cli {expected}":
             raise RuntimeError(f"Packaged version {version} differs from {expected}")
     print(version, flush=True)
-    run("bun", "test", "tests", cwd=HELPER / "apps/helper/plugin/hearth-codex", env=env)
-    run(sys.executable, "hearth/smoke.py", HELPER, cwd=repo, env=env)
-    run(sys.executable, "hearth/turn_smoke.py", cwd=repo, env=env)
+    for script in ("examples/terminal-plugin/smoke.py", "fork/turn_smoke.py"):
+        run(sys.executable, "-B", script, cwd=repo, env=env)
+
+
+def packaged_rg(root):
+    installed = root / "current/codex-path/rg"
+    if installed.is_file() and os.access(installed, os.X_OK):
+        return installed
+    system = shutil.which("rg")
+    if not system:
+        raise RuntimeError("Install ripgrep before building the first package")
+    return Path(system).resolve()
 
 
 def build(repo, root, sha):
     rust = repo / "codex-rs"
     env = v8_env(repo, root / "v8")
     # Use only this dedicated checkout's Cargo outputs. Local edits stay separate.
-    env["HEARTH_TEST_CHECKOUT"] = str(HELPER)
     env["CARGO_TARGET_DIR"] = str(root / "update-target")
     cargo = ["cargo"]
     vendor = root / "v8-source.toml"
@@ -302,12 +318,19 @@ def build(repo, root, sha):
         env=env,
     )
     out = Path(env["CARGO_TARGET_DIR"]) / "dev-small"
+    return package_build(repo, root, sha, out)
+
+
+def package_build(repo, root, sha, out):
+    env = dict(os.environ, CODEX_REPO_ROOT=str(repo))
     package = root / sha
     with tempfile.TemporaryDirectory(dir=root) as d:
         staged = Path(d) / "package"
         run(
             sys.executable,
             repo / "scripts/build_codex_package.py",
+            "--target",
+            TARGET,
             "--package-dir",
             staged,
             "--strip",
@@ -319,7 +342,7 @@ def build(repo, root, sha):
             "--exec-server-bin",
             out / "codex-exec-server",
             "--rg-bin",
-            root / "current/codex-path/rg",
+            packaged_rg(root),
             cwd=repo,
             env=env,
         )
@@ -332,6 +355,7 @@ def build(repo, root, sha):
 
 
 def update(root=ROOT, fork=FORK, upstream=UPSTREAM, builder=build):
+    root.mkdir(parents=True, exist_ok=True)
     with (root / "update.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -362,7 +386,10 @@ def update(root=ROOT, fork=FORK, upstream=UPSTREAM, builder=build):
                 git(repo, "push", fork, sha + ":refs/heads/main")
             if git(repo, "ls-remote", fork, "refs/heads/main").split()[0] != sha:
                 raise RuntimeError("Remote main changed. Keeping previous build")
-            for name, target in [("previous", active.resolve()), ("current", package)]:
+            links = [("current", package)]
+            if active.exists():
+                links.insert(0, ("previous", active.resolve()))
+            for name, target in links:
                 link = root / (name + ".new")
                 link.unlink(missing_ok=True)
                 link.symlink_to(target)
@@ -415,7 +442,6 @@ def launch(args):
             env["PATH"] = os.pathsep.join(
                 [
                     str(Path.home() / ".cargo/bin"),
-                    str(Path.home() / ".bun/bin"),
                     "/opt/homebrew/bin",
                     "/usr/bin",
                     "/bin",
@@ -426,7 +452,7 @@ def launch(args):
             status = ROOT / "update-status"
             if status.exists() and "Update failed" in status.read_text():
                 print(
-                    "Last Codex update failed. See ~/.local/share/hearth-codex/update.log",
+                    f"Last Codex update failed. See {ROOT / 'update.log'}",
                     file=sys.stderr,
                 )
             env.update(

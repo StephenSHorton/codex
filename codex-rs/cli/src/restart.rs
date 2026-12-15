@@ -61,7 +61,14 @@ fn executable(running: &Path, home: Option<&Path>) -> PathBuf {
     let Some(home) = home else {
         return running.to_owned();
     };
-    let root = home.join(".local/share/hearth-codex");
+    // Keep existing installs in place. A fork package lives under one
+    // installation directory directly beneath the user's local share.
+    let Some(root) = running.ancestors().nth(3) else {
+        return running.to_owned();
+    };
+    if root.parent() != Some(home.join(".local/share").as_path()) {
+        return running.to_owned();
+    }
     let is_package = |path: &Path| {
         let Ok(relative) = path.strip_prefix(&root) else {
             return false;
@@ -166,7 +173,7 @@ mod tests {
     fn restart_only_follows_an_installed_fork_package() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().canonicalize().unwrap();
-        let root = home.join(".local/share/hearth-codex");
+        let root = home.join(".local/share/codex-fork");
         let running = root.join("a".repeat(40)).join("bin/codex");
         let dev = home.join("target/dev-small/codex");
         assert_eq!(executable(&running, Some(&home)), running);

@@ -1,0 +1,6 @@
+#!/bin/sh
+root="$HOME/.local/share/codex-fork"
+if [ -x /opt/homebrew/bin/python3 ] && [ -f "$root/update.py" ]; then
+  exec /opt/homebrew/bin/python3 -I "$root/update.py" launch "$@"
+fi
+exec "$root/current/bin/codex" "$@"

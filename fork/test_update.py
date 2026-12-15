@@ -1,5 +1,6 @@
 """Exercise real merges and pushes against disposable local repositories."""
 
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -58,6 +59,43 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual((self.root / "current").resolve(), self.old)
         self.assertEqual(u.git(self.fork, "rev-parse", "main"), self.base)
 
+    def test_installed_updater_retains_existing_package_directory(self):
+        share = self.root / ".local/share"
+        old = share / "older-package-name"
+        self.assertEqual(u.installation_root(old / "update.py", self.root), old)
+        self.assertEqual(
+            u.installation_root(self.repo / "fork/update.py", self.root),
+            share / "codex-fork",
+        )
+
+    def test_first_update_needs_no_prior_installation(self):
+        (self.root / "current").unlink()
+        with mock.patch.object(shutil, "which", return_value="/bin/sh") as which:
+            self.assertEqual(u.packaged_rg(self.root), Path("/bin/sh").resolve())
+            which.assert_called_once_with("rg")
+        self.run_update()
+        self.assertTrue((self.root / "current/bin/codex").is_file())
+        self.assertFalse((self.root / "previous").is_symlink())
+
+    def test_extension_failure_keeps_current_package_and_remote(self):
+        def candidate(repo, root, sha):
+            package = self.build(repo, root, sha)
+            with mock.patch.object(
+                u,
+                "run",
+                side_effect=["codex-cli 1.0.0", RuntimeError("extension failed")],
+            ) as check:
+                try:
+                    u.verify(repo, package)
+                finally:
+                    self.assertIn(
+                        "examples/terminal-plugin/smoke.py", check.call_args.args
+                    )
+
+        with self.assertRaisesRegex(RuntimeError, "extension failed"):
+            self.run_update(candidate)
+        self.unchanged()
+
     def test_publish_after_build_and_skip_when_current(self):
         self.run_update()
         sha = u.git(self.fork, "rev-parse", "main")
@@ -73,7 +111,7 @@ class UpdateTest(unittest.TestCase):
         rust = self.up / "codex-rs"
         rust.mkdir()
         (rust / "Cargo.toml").write_text(
-            '[workspace.package]\nversion = "0.179.0-alpha.3.hearth.1"\n'
+            '[workspace.package]\nversion = "0.179.0-alpha.3.fork.1"\n'
         )
         local = '[[package]]\nname = "new-member"\nversion = "0.0.0"\n'
         registry = '[[package]]\nname = "third-party"\nversion = "0.0.0"\nsource = "registry+example"\n'
@@ -83,14 +121,14 @@ class UpdateTest(unittest.TestCase):
         self.run_update()
         self.assertEqual(
             (self.repo / "codex-rs/Cargo.lock").read_text(),
-            local.replace("0.0.0", "0.179.0-alpha.3.hearth.1") + registry,
+            local.replace("0.0.0", "0.179.0-alpha.3.fork.1") + registry,
         )
 
     def test_tag_after_merge_advances_version_and_main_keeps_moving(self):
         rust = self.up / "codex-rs"
         rust.mkdir()
         (rust / "Cargo.toml").write_text(
-            '[workspace.package]\nversion = "0.179.0-alpha.3.hearth.1"\n'
+            '[workspace.package]\nversion = "0.179.0-alpha.3.fork.1"\n'
         )
         (rust / "Cargo.lock").write_text(
             '[[package]]\nname = "cli"\nversion = "0.0.0"\n'
@@ -106,7 +144,7 @@ class UpdateTest(unittest.TestCase):
         u.git(self.up, "switch", "main")
         u.git(self.up, "tag", "rust-v0.180.0-alpha.9")
         self.run_update()
-        version = "0.180.0-alpha.10.hearth.1"
+        version = "0.180.0-alpha.10.fork.1"
         for name in ("Cargo.toml", "Cargo.lock"):
             self.assertIn(version, (self.repo / "codex-rs" / name).read_text())
         self.assertFalse((self.repo / "unmerged").exists())
@@ -117,15 +155,13 @@ class UpdateTest(unittest.TestCase):
         self.run_update(lambda *args: self.fail("unchanged release rebuilt"))
         u.git(self.up, "tag", "rust-v0.180.0")
         self.run_update()
-        self.assertIn(
-            "0.180.0+hearth.1", (self.repo / "codex-rs/Cargo.toml").read_text()
-        )
+        self.assertIn("0.180.0+fork.1", (self.repo / "codex-rs/Cargo.toml").read_text())
 
     def test_tag_lookup_failure_does_not_block_main(self):
         with mock.patch.object(u, "git", side_effect=OSError("offline")):
             self.assertEqual(
-                u.next_version(self.repo, "remote", "HEAD", "0.180.0-alpha.1.hearth.1"),
-                "0.180.0-alpha.1.hearth.1",
+                u.next_version(self.repo, "remote", "HEAD", "0.180.0-alpha.1.fork.1"),
+                "0.180.0-alpha.1.fork.1",
             )
 
     def test_failed_check(self):
@@ -200,8 +236,8 @@ class UpdateTest(unittest.TestCase):
     def test_runtime_turn_failure_prevents_activation_and_push(self):
         def fake_run(*args, **kwargs):
             if "--version" in args:
-                return "codex-cli 0.179.0-alpha.3.hearth.1"
-            if "hearth/turn_smoke.py" in args:
+                return "codex-cli 0.179.0-alpha.3.fork.1"
+            if "fork/turn_smoke.py" in args:
                 raise RuntimeError("incorrect response")
 
         def candidate(repo, root, sha):

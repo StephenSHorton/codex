@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "command": "orbit",
+  "description": "show simulated satellite telemetry",
+  "title": "Orbit telemetry",
+  "mark": "◈",
+  "emptyLabel": "Orbit",
+  "counterLabel": "satellites",
+  "server": "orbit",
+  "renderer": "orbit",
+  "poll": "fleet",
+  "pollArgs": {},
+  "intervalSeconds": 60,
+  "queries": ["passes"],
+  "sections": ["passes"],
+  "refreshAfter": ["signals"],
+  "incoming": "signals",
+  "incomingField": "transmissions",
+  "automaticPrefix": "Automatic orbit update.",
+  "renderTool": "render"
+}
