@@ -3584,7 +3584,7 @@ impl App {
                     .set_permission_profile_from_session_snapshot(
                         PermissionProfileSnapshot::active(
                             permission_profile_for_chat,
-                            active_permission_profile,
+                            active_permission_profile.clone(),
                         ),
                     )
                 {
@@ -3593,9 +3593,7 @@ impl App {
                         .add_error_message(format!("Failed to set permission profile: {err}"));
                     return Ok(AppRunControl::Continue);
                 }
-                self.runtime_approvals_reviewer_override = Some(self.config.approvals_reviewer);
-                self.runtime_permission_profile_override =
-                    Some(RuntimePermissionProfileOverride::from_config(&self.config));
+                self.remember_selected_profile(&active_permission_profile);
                 self.sync_active_thread_permission_settings_to_cached_session()
                     .await;
                 self.chat_widget.submit_initial_user_message_if_pending();
