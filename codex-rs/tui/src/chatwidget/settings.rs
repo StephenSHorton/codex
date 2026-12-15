@@ -313,6 +313,7 @@ impl ChatWidget {
     }
 
     pub(crate) fn invalidate_account_state(&mut self) {
+        self.terminal_plugin.forget_quota();
         // Account-update notifications are the identity boundary. The visible account fields can
         // be identical across two accounts, so always invalidate account-scoped requests and data.
         self.dismiss_stale_model_picker();

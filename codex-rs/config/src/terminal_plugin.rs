@@ -26,6 +26,7 @@ pub struct Extension {
     pub incoming_field: String,
     pub plan: String,
     pub finished: String,
+    pub usage: String,
     pub automatic_prefix: String,
     pub receipt_field: String,
     pub socket: Option<PathBuf>,

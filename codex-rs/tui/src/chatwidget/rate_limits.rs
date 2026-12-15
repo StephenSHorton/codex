@@ -370,6 +370,12 @@ impl ChatWidget {
                 .clone()
                 .unwrap_or_else(|| "codex".to_string());
             let is_codex_limit = limit_id.eq_ignore_ascii_case("codex");
+            if is_codex_limit {
+                self.terminal_plugin_quota(
+                    &snapshot,
+                    !matches!(source, RateLimitSnapshotSource::ProviderTurn),
+                );
+            }
             if is_codex_limit
                 && self
                     .usage_notice_state

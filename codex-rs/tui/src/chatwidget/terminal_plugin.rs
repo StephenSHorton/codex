@@ -166,6 +166,8 @@ pub(super) struct State {
     timer: Option<Uuid>,
     #[cfg(unix)]
     input: Option<(String, tokio::net::UnixStream)>,
+    pending_quota: Option<Value>,
+    last_quota: Option<(Instant, Value)>,
     serial: u64,
     recent: Rows,
     read_inbox: bool,
@@ -378,7 +380,126 @@ async fn refresh(
     data["errors"] = json!(errors);
     Ok(data)
 }
+impl State {
+    pub(super) fn forget_quota(&mut self) {
+        self.pending_quota = None;
+        self.last_quota = None;
+    }
+
+    // Token-count notifications can repeat the last snapshot many times per
+    // turn. Coalesce those repeats for one existing plugin polling interval.
+    fn should_send_quota(&mut self, args: &Value, interval: u64) -> bool {
+        if let Some((at, last)) = &self.last_quota
+            && at.elapsed() < Duration::from_secs(interval.max(10))
+            && ["windows", "plan", "account", "model"]
+                .iter()
+                .all(|key| last[*key] == args[*key])
+        {
+            return false;
+        }
+        self.last_quota = Some((Instant::now(), args.clone()));
+        true
+    }
+}
+
+// Only the two subscription windows are exported. Do not forward account
+// display strings, credits, billing controls, or token statistics.
+fn quota_note(
+    snapshot: &RateLimitSnapshot,
+    plugin: &Extension,
+    account: Option<&StatusAccountDisplay>,
+    plan: Option<PlanType>,
+    model: &str,
+) -> Option<Value> {
+    use sha2::{Digest, Sha256};
+    let windows: Vec<_> = [
+        ("primary", &snapshot.primary),
+        ("secondary", &snapshot.secondary),
+    ]
+    .into_iter()
+    .filter_map(|(key, window)| {
+        let window = window.as_ref()?;
+        Some(json!({
+            "key": key,
+            "usedPercent": window.used_percent,
+            "windowMinutes": window.window_duration_mins,
+            "resetsAt": window.resets_at,
+        }))
+    })
+    .collect();
+    if windows.is_empty() {
+        return None;
+    }
+    let account = match account {
+        Some(StatusAccountDisplay::ChatGpt {
+            email: Some(email),
+            workspace,
+            ..
+        }) if !email.trim().is_empty() => {
+            let mut digest = Sha256::new();
+            for field in [
+                "terminal-usage-v1",
+                &plugin.server,
+                &plugin.command,
+                &email.trim().to_lowercase(),
+                workspace.as_deref().unwrap_or_default(),
+            ] {
+                digest.update(field.as_bytes());
+                digest.update([0]);
+            }
+            Some(format!("{:x}", digest.finalize()))
+        }
+        _ => None,
+    };
+    let plan = snapshot
+        .plan_type
+        .filter(|p| *p != PlanType::Unknown)
+        .or(plan)
+        .filter(|p| *p != PlanType::Unknown);
+    Some(json!({
+        "account": account,
+        "plan": plan,
+        "windows": windows,
+        "observedAt": chrono::Utc::now().timestamp(),
+        "model": model,
+    }))
+}
+
 impl ChatWidget {
+    pub(super) fn terminal_plugin_quota(
+        &mut self,
+        snapshot: &RateLimitSnapshot,
+        account_source: bool,
+    ) {
+        let Some(plugin) = active().filter(|plugin| !plugin.usage.is_empty()) else {
+            return;
+        };
+        let account = account_source
+            .then_some(self.status_account_display.as_ref())
+            .flatten();
+        let Some(args) = quota_note(
+            snapshot,
+            plugin,
+            account,
+            account_source.then_some(self.plan_type).flatten(),
+            self.current_model(),
+        ) else {
+            return;
+        };
+        if !self
+            .terminal_plugin
+            .should_send_quota(&args, plugin.interval_seconds)
+        {
+            return;
+        }
+        // The initial account read can precede the thread's MCP connection.
+        if self.terminal_plugin.timer.is_none() {
+            self.terminal_plugin.pending_quota = Some(args);
+        } else {
+            self.terminal_plugin_note(&plugin.usage, args);
+        }
+    }
+
     fn paint_terminal_plugin(&mut self) {
         self.bottom_pane
             .set_terminal_plugin_badge(self.terminal_plugin.badge.clone());
@@ -395,6 +516,9 @@ impl ChatWidget {
         {
             let token = Uuid::new_v4();
             self.terminal_plugin.timer = Some(token);
+            if let Some(args) = self.terminal_plugin.pending_quota.take() {
+                self.terminal_plugin_note(&spec().usage, args);
+            }
             self.app_event_tx
                 .send(AppEvent::TerminalPlugin(id, Event::Poll(token)));
         }
@@ -812,6 +936,88 @@ impl ChatWidget {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn usage_coalesces_repeated_windows_without_hiding_changes() {
+        let mut state = State::default();
+        let mut note = json!({"windows":[{"usedPercent":42}], "observedAt":123});
+        assert!(state.should_send_quota(&note, 60));
+        note["observedAt"] = json!(124);
+        assert!(!state.should_send_quota(&note, 60));
+        note["windows"][0]["usedPercent"] = json!(43);
+        assert!(state.should_send_quota(&note, 60));
+        state.forget_quota();
+        assert!(state.should_send_quota(&note, 60));
+    }
+
+    #[test]
+    fn usage_is_opt_in_and_scopes_the_account_to_the_plugin_and_workspace() {
+        let mut plugin: Extension = serde_json::from_value(json!({"version":1})).unwrap();
+        assert!(plugin.usage.is_empty());
+        plugin.usage = "native/usage".into();
+        let snapshot: RateLimitSnapshot = serde_json::from_value(json!({
+            "primary": {"usedPercent":34, "windowDurationMins":300, "resetsAt":12345},
+            "secondary":{"usedPercent":102, "windowDurationMins":10080},
+            "planType":"plus",
+        }))
+        .unwrap();
+        let note = |plugin: &Extension, email: &str, workspace: &str| {
+            let account = StatusAccountDisplay::ChatGpt {
+                email: Some(email.into()),
+                workspace: Some(workspace.into()),
+                plan: None,
+            };
+            quota_note(
+                &snapshot,
+                plugin,
+                Some(&account),
+                Some(PlanType::Pro),
+                "model-a",
+            )
+            .unwrap()
+        };
+        let first = note(&plugin, "A@EXAMPLE.COM", "Workspace X");
+        assert_eq!(first["plan"], "plus");
+        assert_eq!(first["model"], "model-a");
+        assert_eq!(
+            first["windows"],
+            json!([
+                {"key":"primary","usedPercent":34,"windowMinutes":300,"resetsAt":12345},
+                {"key":"secondary","usedPercent":102,"windowMinutes":10080,"resetsAt":null},
+            ])
+        );
+        assert!(first["observedAt"].as_i64().unwrap() > 0);
+        assert!(!first.to_string().contains('@'));
+        assert!(!first.to_string().contains("Workspace X"));
+        assert_eq!(first["account"].as_str().unwrap().len(), 64);
+        assert_eq!(
+            first["account"],
+            note(&plugin, "a@example.com", "Workspace X")["account"]
+        );
+        assert_ne!(
+            first["account"],
+            note(&plugin, "a@example.com", "Workspace Y")["account"]
+        );
+        plugin.server = "another".into();
+        assert_ne!(
+            first["account"],
+            note(&plugin, "a@example.com", "Workspace X")["account"]
+        );
+    }
+
+    #[test]
+    fn usage_skips_empty_reads_and_keeps_sparse_windows_anonymous_without_identity() {
+        let mut snapshot: RateLimitSnapshot = serde_json::from_value(json!({})).unwrap();
+        assert!(quota_note(&snapshot, spec(), None, None, "a").is_none());
+        snapshot.secondary = Some(serde_json::from_value(json!({"usedPercent":0})).unwrap());
+        let args = quota_note(&snapshot, spec(), None, Some(PlanType::Pro), "a").unwrap();
+        assert_eq!(args["account"], Value::Null);
+        assert_eq!(args["plan"], "pro");
+        assert_eq!(
+            args["windows"],
+            json!([{"key":"secondary","usedPercent":0,"windowMinutes":null,"resetsAt":null}])
+        );
+    }
+
     #[test]
     fn plugin_badge_renders_configured_labels() {
         let mut badge = Badge::default();
