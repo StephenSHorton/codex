@@ -239,6 +239,18 @@ impl ChatWidget {
         if self.handle_startup_submission_key(key_event) {
             return KeyEventAction::None;
         }
+        if key_event.code == KeyCode::F(6)
+            && key_event.kind == KeyEventKind::Press
+            && (key_event.modifiers.is_empty() || key_event.modifiers == KeyModifiers::SHIFT)
+            && self.no_modal_or_popup_active()
+            && self
+                .bottom_pane
+                .plugin_notices
+                .navigate(key_event.modifiers == KeyModifiers::SHIFT)
+        {
+            self.request_redraw();
+            return KeyEventAction::None;
+        }
         if self.handle_question_key(key_event) {
             return KeyEventAction::None;
         }

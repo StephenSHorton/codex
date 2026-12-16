@@ -128,6 +128,46 @@ def serving(server):
             thread.join()
 
 
+def orbit_ready(raw, thread):
+    """Replay the fixture's left-aligned, single-cell status field.
+
+    Codex positions each changed span absolutely. Updating 'starting' can
+    paint 're', skip the unchanged 'a', then paint 'dy'. Flattening escapes
+    loses that cell. Only accept the complete label on the right thread.
+    """
+    expected = f"  Orbit {thread[:8]} · ready"
+    rows = {}
+    row = col = 0
+    for match in re.finditer(
+        r"\x1b\](?:[^\x07\x1b]*)(?:\x07|\x1b\\)|\x1b\[([?;0-9]*)([a-zA-Z~])|[^\x1b\r\n]+",
+        raw.decode(errors="replace"),
+    ):
+        args, code = match.groups()
+        if code == "H":
+            y, _, x = args.partition(";")
+            row, col = int(y or 1), int(x or 1) - 1
+        elif code in ("J", "K"):
+            if code == "J":
+                rows = {y: line for y, line in rows.items() if y <= row and args != "2"}
+            rows[row] = rows.get(row, "")[:col] if args != "2" else ""
+        elif code is None and not match[0].startswith("\x1b"):
+            span = match[0]
+            if col < len(expected):
+                old = rows.get(row, "").ljust(len(expected))
+                rows[row] = (old[:col] + span + old[col + len(span):])[:len(expected)]
+            col += len(span)
+    return expected in rows.values()
+
+
+def check_status_redraw():
+    initial = b"\x1b[27;1H  Orbit 12345678 \xc2\xb7 starting"
+    diff = b"\x1b[27;20Hre\x1b[27;23Hdy   "
+    assert orbit_ready(initial + diff, "12345678-abcd")
+    assert not orbit_ready(initial + diff, "87654321-abcd")
+    assert not orbit_ready(initial + b"\x1b[28;20Hready", "12345678")
+    assert not orbit_ready(initial + b"\x1b[27;20Hredy   ", "12345678")
+
+
 @contextmanager
 def terminal(*args):
     master, slave = pty.openpty()
@@ -152,7 +192,7 @@ def terminal(*args):
     os.close(slave)
     screen = bytearray()
 
-    def wait_for(predicate, seconds=20):
+    def wait_for(predicate, seconds=20, *, raw=False):
         output = ""
         until = time.monotonic() + seconds
         while time.monotonic() < until and child.poll() is None:
@@ -164,7 +204,7 @@ def terminal(*args):
             output = re.sub(
                 r"\x1b\[[0-9;?]*[a-zA-Z]", "", screen.decode(errors="replace")
             )
-            if predicate(output):
+            if predicate(screen if raw else output):
                 return
         raise AssertionError((len(calls), records, output[-1200:]))
 
@@ -172,6 +212,9 @@ def terminal(*args):
         # Only this test's private PTY ever receives input.
         start = time.monotonic()
         wait_for(lambda _: time.monotonic() - start > 0.6)
+        if text.startswith("\x1b["):
+            os.write(master, text.encode())
+            return
         for key in text.encode():
             os.write(master, bytes([key]))
             time.sleep(0.04)
@@ -245,6 +288,7 @@ def received_tickets():
     ]
 
 
+check_status_redraw()
 calls = []
 records = []
 with (
@@ -294,11 +338,16 @@ status_line_provider = {{ server="orbit", tool="telemetry" }}
     with terminal("Inspect the simulated fleet") as (wait, submit):
         wait(lambda text: "FixtureDone3" in text)
         wait(lambda text: "Atlas · 3 satellites" in text)
+        wait(lambda text: "tracking 3 satellites" in text and "View passes" in text)
+        submit("\x1b[17~")  # F6 expands the selected notice without submitting a turn.
+        wait(lambda text: "Simulated fleet online." in text)
+        assert len(calls) == 3
+        submit("\x1b[17~")
         assert b"Lunar flyby" in calls[-1] and b"mcp__orbit" in calls[0]
         (rollout,) = (root / "sessions").rglob("rollout-*.jsonl")
         thread = json.loads(rollout.read_text().splitlines()[0])["payload"]["id"]
-        wait(lambda text: f"Orbit {thread[:8]} · " in text and "ready" in text)
-        print("MCP tools, badge and custom status line passed", flush=True)
+        wait(lambda screen: orbit_ready(screen, thread), raw=True)
+        print("MCP tools, inline notice, badge and custom status line passed", flush=True)
         cli(
             "queue",
             "--thread",

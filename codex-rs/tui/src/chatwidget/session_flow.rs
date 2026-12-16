@@ -175,6 +175,7 @@ impl ChatWidget {
         self.thread_id = Some(session.thread_id);
         if previous_thread_id != self.thread_id {
             self.terminal_plugin = Default::default();
+            self.bottom_pane.plugin_notices = Default::default();
             self.bottom_pane.set_terminal_plugin_ready(false);
         }
         if (previous_thread_id != self.thread_id || self.read_only_history)

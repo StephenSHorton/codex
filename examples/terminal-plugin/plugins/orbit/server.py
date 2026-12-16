@@ -38,11 +38,19 @@ def call(name, args):
         return {"text": "The Orbit status line shows your thread and agent state."}
     if name == "render":
         queries = args.get("queries") or {}
-        return {
-            "badge": {"name": "Atlas", "count": args["poll"][0]["active"]},
+        active = args["poll"][0]["active"]
+        view = {
+            "badge": {"name": "Atlas", "count": active},
             "subtitle": "Simulation",
             "rows": queries.get("passes", []),
         }
+        if active:
+            view["notice"] = {
+                "summary": f"Atlas tracking {active} satellites",
+                "details": ["Simulated fleet online.", "View the next pass in the dashboard."],
+                "action": "View passes",
+            }
+        return view
     raise ValueError("Unknown tool")
 
 

@@ -92,6 +92,7 @@ impl ChatWidget {
         self.bottom_pane
             .terminal_plugin_area()
             .filter(|area| area.contains(point))
+            .or_else(|| self.bottom_pane.plugin_notices.hit(point))
     }
 
     pub(crate) fn handle_terminal_plugin_click(&mut self, event: &TuiEvent) -> bool {
@@ -106,6 +107,14 @@ impl ChatWidget {
                 .is_none()
         {
             return false;
+        }
+        let point = (mouse.column, mouse.row).into();
+        if self.bottom_pane.plugin_notices.hit(point).is_some() {
+            if let Some(key) = self.bottom_pane.plugin_notices.click(point) {
+                self.open_terminal_plugin(key);
+            }
+            self.request_redraw();
+            return true;
         }
         let Some(key) = self.bottom_pane.terminal_plugin_area().and_then(|area| {
             self.bottom_pane

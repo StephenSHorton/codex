@@ -26,6 +26,25 @@ status_line_provider = { server = "orbit", tool = "telemetry" }
 
 To remove Orbit, restore any previous status line settings, run `codex plugin remove orbit@terminal-examples` and restart.
 
+## Inline notices
+
+A plugin's render tool can return an optional `notice` alongside its usual `badge` on both polling and dashboard refreshes. Orbit shows a notice while its simulated fleet is active.
+
+```json
+{
+  "badge": { "name": "Atlas", "count": 3 },
+  "notice": {
+    "summary": "Atlas tracking 3 satellites",
+    "details": ["Simulated fleet online.", "View the next pass in the dashboard."],
+    "action": "View passes"
+  }
+}
+```
+
+Use a short, plain-text summary and supply detail lines for the expanded view. The host takes the mark and title from the terminal manifest and the accent from the badge. The action text labels a shortcut to the plugin's existing dashboard. It cannot specify a command or invoke a model turn. Omit `notice` on the next refresh to clear it.
+
+Click the summary or press F6 to expand or collapse up to three lines of detail. Click the action or use the plugin’s slash command to open its dashboard. When several plugins have notices, click the counter or press Shift+F6 to cycle through them. The card stays above the working status without taking focus or writing to history. A queue change refreshes connected plugins with an `automaticPrefix`. A matching new turn also refreshes the plugin when it starts immediately.
+
 ## Isolated integration check
 
 Run from the repository root on macOS, with a built native CLI.
@@ -34,6 +53,6 @@ Run from the repository root on macOS, with a built native CLI.
 PATH="$PWD/codex-rs/target/dev-small:$PATH" python3 -I examples/terminal-plugin/smoke.py
 ```
 
-The script uses a temporary home, a private pseudo-terminal, and a scripted Responses server on loopback. It installs a copy of Orbit, checks MCP results, the badge, status line and dashboard, queues a fixed notice to the same thread, verifies conversation handoff while a writer lock is held, and checks removal. Add `--long-handoff` to hold the lock for 65 seconds.
+The script uses a temporary home, a private pseudo-terminal, and a scripted Responses server on loopback. It installs a copy of Orbit, checks MCP results, the inline notice, badge, status line and dashboard, queues a fixed notice to the same thread, verifies conversation handoff while a writer lock is held, and checks removal. Add `--long-handoff` to hold the lock for 65 seconds.
 
 The smoke test adds a Unix socket and `probe.py` to the temporary copy only. It checks that the socket tickets reach MCP metadata, that only direct input receives a typed-turn ticket, and that the queued notification receives a separate completion event. The simulated peer grants no permissions. The installed example never schedules work on its own.

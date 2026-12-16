@@ -10,6 +10,19 @@ from unittest import mock
 import update as u
 
 
+class WorkerTest(unittest.TestCase):
+    def test_worker_can_raise_low_file_limit_without_lowering_existing_limit(self):
+        for soft, hard, wanted in [(256, u.resource.RLIM_INFINITY, 4096), (256, 1024, 1024), (10240, 10240, None)]:
+            with self.subTest(soft=soft, hard=hard), mock.patch.object(
+                u.resource, "getrlimit", return_value=(soft, hard)
+            ), mock.patch.object(u.resource, "setrlimit") as change:
+                u.prepare_file_limit()
+                if wanted is None:
+                    change.assert_not_called()
+                else:
+                    change.assert_called_once_with(u.resource.RLIMIT_NOFILE, (wanted, hard))
+
+
 class UpdateTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

@@ -1,7 +1,9 @@
 //! Native terminal plugin surface. All requests use the displayed thread's
 //! existing MCP connection. Refreshes never queue a model turn or read the inbox.
+mod notice;
 use super::*;
 use codex_config::terminal_plugin::{Extension, all, get};
+pub(crate) use notice::Notices;
 fn spec(key: usize) -> &'static Extension {
     static EMPTY: std::sync::LazyLock<Extension> = std::sync::LazyLock::new(|| {
         #[cfg(test)]
@@ -32,9 +34,10 @@ use uuid::Uuid;
 
 type Rows = Vec<Value>;
 fn text(v: &Value, key: &str) -> String {
-    v[key]
-        .as_str()
-        .unwrap_or_default()
+    clean_text(v[key].as_str().unwrap_or_default())
+}
+fn clean_text(value: &str) -> String {
+    value
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
@@ -51,6 +54,7 @@ fn blocks(content: &[Value]) -> Rows {
 }
 #[derive(Default, Clone, Debug)]
 pub(crate) struct Badge {
+    notice: Option<notice::Notice>,
     key: usize,
     hidden: bool,
     count: Option<u64>,
@@ -438,6 +442,25 @@ impl ChatWidget {
             .await;
         });
     }
+    // Queue changes have no body. An idle thread can also start a wake directly.
+    // Matching text can only trigger a display refresh, never a permission change.
+    pub(super) fn refresh_queued_notices(&self, started: Option<&[UserInput]>) {
+        let Some(id) = self.thread_id() else { return };
+        for (key, state) in self.terminal_plugin.0.iter().enumerate() {
+            let prefix = spec(key).automatic_prefix.as_str();
+            if state.timer.is_some()
+                && !prefix.is_empty()
+                && started.is_none_or(|items| {
+                    items.iter().any(
+                        |item| matches!(item, UserInput::Text{text,..} if text.starts_with(prefix)),
+                    )
+                })
+            {
+                self.app_event_tx
+                    .send(AppEvent::TerminalPlugin(id, key, Event::Refresh(false)));
+            }
+        }
+    }
     pub(super) fn terminal_plugin_turn_started(&mut self, turn: &str) {
         for plugin in all() {
             let key = plugin.id;
@@ -647,6 +670,19 @@ impl ChatWidget {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn fixture_plugin_notice(&mut self) {
+        self.terminal_plugin_connected_on_attach(0);
+        self.terminal_plugin[0].badge.notice = notice::Notice::parse(
+            0,
+            &json!({
+                "summary":"Incoming item","details":["Expanded detail"],"action":"Inspect"
+            }),
+            Color::Green,
+        );
+        self.paint_terminal_plugin();
+        self.bottom_pane.set_task_running(true);
+    }
     fn paint_terminal_plugin(&mut self) {
         let badges = Badges(
             self.terminal_plugin
@@ -664,6 +700,7 @@ impl ChatWidget {
         self.terminal_plugin[key].ready = ready;
         self.paint_terminal_plugin();
         if !ready {
+            self.terminal_plugin[key].badge.notice = None;
             self.terminal_plugin[key].timer = None;
             #[cfg(unix)]
             {
@@ -852,7 +889,9 @@ impl ChatWidget {
                 }
                 if seq == self.terminal_plugin[key].serial {
                     if let Ok(v) = &result {
-                        self.terminal_plugin[key].badge.update(&v["badge"], full)
+                        let badge = &mut self.terminal_plugin[key].badge;
+                        badge.update(&v["badge"], full);
+                        badge.notice = notice::Notice::parse(key, &v["notice"], badge.color());
                     } else {
                         self.terminal_plugin[key].badge.error = true
                     }

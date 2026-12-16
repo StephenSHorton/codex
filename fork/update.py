@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import resource
 import shutil
 import subprocess
 import sys
@@ -317,7 +318,17 @@ def packaged_rg(root):
     return Path(system).resolve()
 
 
+def prepare_file_limit():
+    # Interactive launches can inherit macOS's 256 descriptor soft limit.
+    # Only the build worker and its children need more descriptors.
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    target = 4096 if hard == resource.RLIM_INFINITY else min(4096, hard)
+    if soft != resource.RLIM_INFINITY and soft < target:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
+
+
 def build(repo, root, sha):
+    prepare_file_limit()
     rust = repo / "codex-rs"
     env = v8_env(repo, root / "v8")
     # Use only this dedicated checkout's Cargo outputs. Local edits stay separate.
@@ -330,8 +341,10 @@ def build(repo, root, sha):
         in (rust / "Cargo.toml").read_text()
     ):
         cargo += ["--config", str(vendor)]
-    flags = ["--locked", "--profile", "dev-small", "-j", "8"]
+    flags = ["--locked", "--profile", "dev-small", "-j", "4"]
+    publish_status(root, f"Compiling CLI {sha[:12]}")
     run(*cargo, "build", *flags, "-p", "codex-cli", "--bin", "codex", cwd=rust, env=env)
+    publish_status(root, f"Compiling supporting binaries {sha[:12]}")
     run(
         *cargo,
         "build",
@@ -347,6 +360,7 @@ def build(repo, root, sha):
         cwd=rust,
         env=env,
     )
+    publish_status(root, f"Building and running focused tests {sha[:12]}")
     run(
         *cargo,
         "test",
@@ -362,12 +376,15 @@ def build(repo, root, sha):
         "read_only_resume",
         "terminal_plugin_input_tests",
         "terminal_plugin_badge_click",
+        "terminal_plugin_notice",
+        "plugin_notice",
         "chatwidget::terminal_plugin::tests",
         "footer_selection_defers_warning",
         cwd=rust,
         env=env,
     )
     out = Path(env["CARGO_TARGET_DIR"]) / "dev-small"
+    publish_status(root, f"Packaging and testing terminal behavior {sha[:12]}")
     return package_build(repo, root, sha, out)
 
 

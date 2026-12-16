@@ -352,6 +352,7 @@ pub(crate) struct BottomPane {
     status: Option<StatusIndicatorWidget>,
     /// Running-hook summary supplied by the lifecycle owner after its reveal delay.
     hook_status_message: Option<String>,
+    pub(crate) plugin_notices: crate::chatwidget::terminal_plugin::Notices,
     inline_banner: Option<actionable_banner::InlineBanner>,
     /// Streaming may drop the row without losing its elapsed time or modal pause.
     status_timer: crate::status_indicator_widget::StatusTimer,
@@ -451,6 +452,7 @@ impl BottomPane {
             is_task_running: false,
             status: None,
             hook_status_message: None,
+            plugin_notices: Default::default(),
             inline_banner: None,
             status_timer: crate::status_indicator_widget::StatusTimer::default(),
             unified_exec_footer: UnifiedExecFooter::new(),
@@ -2780,6 +2782,9 @@ impl BottomPane {
             panel
         } else {
             let mut flex = FlexRenderable::new();
+            if !self.plugin_notices.is_empty() {
+                flex.push(/*flex*/ 0, RenderableItem::Borrowed(&self.plugin_notices));
+            }
             if let Some(banner) = self
                 .inline_banner
                 .as_ref()
@@ -2949,6 +2954,7 @@ impl BottomPane {
         &mut self,
         badge: crate::chatwidget::terminal_plugin::Badges,
     ) {
+        self.plugin_notices.update(&badge);
         self.composer.set_terminal_plugin_badge(badge);
         self.request_redraw();
     }

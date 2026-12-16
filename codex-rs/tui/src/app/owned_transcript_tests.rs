@@ -2933,3 +2933,64 @@ async fn terminal_plugin_badge_click_opens_panel_and_preserves_draft() -> Result
     server.shutdown().await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn terminal_plugin_notice_during_work_preserves_draft() -> Result<()> {
+    let mut app = crate::app::test_support::make_test_app().await;
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(true)?;
+    let size = tui.terminal.size()?;
+    app.chat_widget
+        .apply_external_edit("draft stays here".into());
+    app.chat_widget.fixture_plugin_notice();
+    let draft = app.chat_widget.capture_thread_input_state();
+    for expanded in [false, true] {
+        app.render_owned_transcript(&mut tui, size)?;
+        let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
+        let screen = buffer_text(buffer);
+        assert!(screen.contains("Incoming item"), "{screen}");
+        assert_eq!(screen.contains("Expanded detail"), expanded, "{screen}");
+        if expanded {
+            app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(KeyCode::F(6).into()))
+                .await?;
+        } else {
+            assert!(screen.contains("Inspect"), "{screen}");
+            let point = buffer
+                .area
+                .positions()
+                .find(|p| buffer[*p].symbol() == "◆")
+                .unwrap();
+            for kind in [Down(Left), Up(Left)] {
+                app.handle_tui_event(&mut tui, &mut server, mouse(kind, point.x, point.y))
+                    .await?;
+            }
+        }
+        assert_eq!(draft, app.chat_widget.capture_thread_input_state());
+    }
+    app.render_owned_transcript(&mut tui, size)?;
+    let buffer = crate::custom_terminal::test_support::last_rendered_buffer(&tui.terminal);
+    assert!(!buffer_text(buffer).contains("Expanded detail"));
+    let point = buffer
+        .area
+        .positions()
+        .find(|p| buffer[*p].symbol() == "▸")
+        .unwrap();
+    for kind in [Down(Left), Up(Left)] {
+        app.handle_tui_event(&mut tui, &mut server, mouse(kind, point.x, point.y))
+            .await?;
+    }
+    app.render_owned_transcript(&mut tui, size)?;
+    let panel = buffer_text(crate::custom_terminal::test_support::last_rendered_buffer(
+        &tui.terminal,
+    ));
+    assert!(
+        panel.contains("Info") && panel.contains("Example"),
+        "{panel}"
+    );
+    app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(KeyCode::Esc.into()))
+        .await?;
+    assert_eq!(draft, app.chat_widget.capture_thread_input_state());
+    server.shutdown().await?;
+    Ok(())
+}

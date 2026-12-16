@@ -489,6 +489,11 @@ impl ChatWidget {
                     self.on_realtime_conversation_closed(notification.reason);
                 }
             }
+            ServerNotification::ThreadQueueChanged(_) => {
+                if !from_replay {
+                    self.refresh_queued_notices(None);
+                }
+            }
             ServerNotification::ServerRequestResolved(_)
             | ServerNotification::AccountUpdated(_)
             | ServerNotification::GatewayOAuthChanged(_)
@@ -497,7 +502,6 @@ impl ChatWidget {
             | ServerNotification::ThreadReadStateChanged(_)
             | ServerNotification::ThreadSectionChanged(_)
             | ServerNotification::ThreadReverted(_)
-            | ServerNotification::ThreadQueueChanged(_)
             | ServerNotification::ThreadPredictionUpdated(_)
             | ServerNotification::ThreadArchived(_)
             | ServerNotification::ThreadDeleted(_)

@@ -1460,6 +1460,9 @@ impl ChatWidget {
         from_replay: bool,
         turn_id: &str,
     ) {
+        if !from_replay {
+            self.refresh_queued_notices(Some(items));
+        }
         if let Some(input) = realtime::realtime_delegation_input(items) {
             if !from_replay && self.should_hide_realtime_delegation(turn_id) {
                 return;
