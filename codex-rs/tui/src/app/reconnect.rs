@@ -470,8 +470,7 @@ impl App {
         app_server: &AppServerSession,
         search_dir: PathBuf,
     ) {
-        self.chat_widget.pending_cloud_skills_refresh = None;
-        self.chat_widget.set_cloud_account_skills(Vec::new());
+        self.bind_cloud_account_skills(app_server.backend_id());
         self.chat_widget.snapshot_local_images = self.app_server_target.uses_remote_workspace();
         self.chat_widget.thread_params_mode = app_server.thread_params_mode();
         self.chat_widget.app_server_path_convention = app_server.path_convention();
@@ -587,6 +586,7 @@ impl App {
         self.retain_unconfirmed_dot_sends();
         self.backtrack.revert_queued = false;
         for (parent, pane) in &mut self.threads.sidebars {
+            pane.desktop_click = None;
             pane.focus_document_request = None;
             pane.agents.pending_link = None;
             if let Some(tab) = pane.diff_tab() {
@@ -660,6 +660,13 @@ impl App {
             self.cancel_agents_overview_refresh(owner);
         }
         let reconnecting = app_server.backend_id();
+        // The old connection owned these subscriptions. Finish local cleanup without
+        // unsubscribing any thread that was just resumed on the new connection.
+        for (key, release) in &mut self.threads.overview.pending_blank_releases {
+            if key.backend_id == reconnecting {
+                *release = agents_overview::BlankRelease::Released;
+            }
+        }
         self.threads.forget_parked_stores(reconnecting);
         // The displayed task was resumed above. Keep offscreen selections pending until those
         // tasks can be resumed from the server too; their old confirmations cannot arrive.

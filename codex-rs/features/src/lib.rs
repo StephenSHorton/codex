@@ -34,6 +34,7 @@ pub use feature_configs::GuardianV3ConfigToml;
 pub use feature_configs::GuardianV3HousekeeperBatchLimit;
 pub use feature_configs::GuardianV3HousekeeperConfigToml;
 pub use feature_configs::GuardianV3ReviewerConfigToml;
+pub use feature_configs::GuardianV3ShadowVariantSplit;
 pub use feature_configs::MultiAgentV2ConfigToml;
 pub use feature_configs::NetworkProxyConfigToml;
 pub use feature_configs::NetworkProxyDomainPermissionToml;
@@ -105,7 +106,7 @@ impl Stage {
 /// Unique features toggled via configuration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Feature {
-    /// Preview consumer five-hour and weekly allowance history.
+    /// Removed compatibility flag. Consumer plan history is always available in Analytics.
     AnalyticsPlanHistory,
     /// Discover model catalogs for OpenAI API-key authentication.
     ApiKeyModelDiscovery,
@@ -263,6 +264,9 @@ pub enum Feature {
     LocalThreadStoreCompression,
     /// Removed compatibility flag; local_thread_store_compression controls all rollout files.
     LocalThreadStoreSharedCompression,
+    /// Gate new blob writes until the app and TUI have adopted the shared history reader.
+    /// Reading existing references must work even when this is disabled.
+    RolloutImageBlobs,
     /// Migrate legacy local rollout files to paginated history in the background.
     BackgroundPaginatedRolloutMigration,
     /// Enroll paginated local threads in canonical realtime frame history.
@@ -360,10 +364,10 @@ pub enum Feature {
     CommandSessionsWorldState,
     /// Track top-level tool definitions in world state and emit incremental context updates.
     IncrementalTools,
+    /// Withdraw and restore unchanged direct tool namespaces by name.
+    DirectToolNamespaceUpdates,
     /// Publish incremental tool declarations on regular Amazon Bedrock Responses.
     IncrementalToolsLegacy,
-    /// Publish incremental tool declarations on regular GCP Responses.
-    IncrementalToolsLegacyGcp,
     /// Suppress the model ID announcement in incremental context after a model switch.
     SuppressModelChangeAnnouncements,
     /// Preserve inherited tool declarations in MCP-disabled prediction forks.
@@ -892,7 +896,7 @@ impl Features {
                 "skill_env_var_dependency_prompt" | "skill_search" => {
                     continue;
                 }
-                "terminal_resize_reflow" => {
+                "analytics_plan_history" | "terminal_resize_reflow" => {
                     continue;
                 }
                 "use_legacy_landlock" => {
@@ -1087,7 +1091,11 @@ pub struct FeaturesToml {
         deserialize_with = "feature_configs::deserialize_guardian_v2_feature"
     )]
     pub guardianv2: Option<FeatureToml<GuardianV2ConfigToml>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "feature_configs::deserialize_guardian_v3_feature"
+    )]
     pub guardianv3: Option<FeatureToml<GuardianV3ConfigToml>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multi_agent_v2: Option<FeatureToml<MultiAgentV2ConfigToml>>,
@@ -1266,12 +1274,8 @@ pub const FEATURES: &[FeatureSpec] = &[
         id: Feature::AnalyticsPlanHistory,
         audience: Audience::General,
         key: "analytics_plan_history",
-        stage: Stage::Experimental {
-            name: "Analytics plan history",
-            menu_description: "Preview five-hour and weekly allowance history for consumer accounts in /analytics.",
-            announcement: "",
-        },
-        default_enabled: false,
+        stage: Stage::Removed,
+        default_enabled: true,
     },
     FeatureSpec {
         id: Feature::CliResumeAccountCheck,
@@ -1284,8 +1288,12 @@ pub const FEATURES: &[FeatureSpec] = &[
         id: Feature::StatsigGates,
         audience: Audience::General,
         key: "statsig_gates",
-        stage: Stage::UnderDevelopment,
-        default_enabled: false,
+        stage: Stage::Stable,
+        // CI shares one binary across tests. Only statsig_startup opts into the fixture key.
+        default_enabled: match option_env!("CODEX_BUNDLED_STATSIG_CLIENT_KEY") {
+            Some(key) => !matches!(key.as_bytes(), b"" | b"client-launch-fixture"),
+            None => false,
+        },
     },
     FeatureSpec {
         id: Feature::DaemonAutoStart,
@@ -1762,6 +1770,13 @@ pub const FEATURES: &[FeatureSpec] = &[
         default_enabled: false,
     },
     FeatureSpec {
+        id: Feature::RolloutImageBlobs,
+        audience: Audience::General,
+        key: "rollout_image_blobs",
+        stage: Stage::UnderDevelopment,
+        default_enabled: false,
+    },
+    FeatureSpec {
         id: Feature::BackgroundPaginatedRolloutMigration,
         audience: Audience::General,
         key: "background_paginated_rollout_migration",
@@ -2232,16 +2247,16 @@ pub const FEATURES: &[FeatureSpec] = &[
         default_enabled: true,
     },
     FeatureSpec {
+        id: Feature::DirectToolNamespaceUpdates,
+        audience: Audience::General,
+        key: "direct_tool_namespace_updates",
+        stage: Stage::UnderDevelopment,
+        default_enabled: false,
+    },
+    FeatureSpec {
         id: Feature::IncrementalToolsLegacy,
         audience: Audience::General,
         key: "incremental_tools_legacy",
-        stage: Stage::Stable,
-        default_enabled: true,
-    },
-    FeatureSpec {
-        id: Feature::IncrementalToolsLegacyGcp,
-        audience: Audience::General,
-        key: "incremental_tools_legacy_gcp",
         stage: Stage::Stable,
         default_enabled: true,
     },
@@ -2263,8 +2278,8 @@ pub const FEATURES: &[FeatureSpec] = &[
         id: Feature::IncrementalExecTools,
         audience: Audience::General,
         key: "incremental_exec_tools",
-        stage: Stage::UnderDevelopment,
-        default_enabled: false,
+        stage: Stage::Stable,
+        default_enabled: true,
     },
     FeatureSpec {
         id: Feature::NonPrefixedMcpToolNames,

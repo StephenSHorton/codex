@@ -80,7 +80,7 @@ use crate::thread_config::ThreadConfigContext;
 use crate::thread_config::ThreadConfigLoader;
 use codex_features::FeaturePolicy;
 use codex_file_system::ExecutorFileSystem;
-use codex_git_utils::resolve_root_git_project_for_trust;
+use codex_git_utils::discover_git_checkout;
 use codex_network_proxy::is_credential_broker_provider_env_key;
 use codex_protocol::config_types::ApprovalsReviewer;
 use codex_protocol::config_types::SandboxMode;
@@ -90,6 +90,7 @@ use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_absolute_path::AbsolutePathBufGuard;
 use codex_utils_path_uri::PathUri;
 use dunce::canonicalize as normalize_path;
+use futures::StreamExt;
 use serde::Deserialize;
 use std::io;
 use std::path::Path;
@@ -605,6 +606,9 @@ pub async fn load_config_layers_state(
     .with_cloud_config_binding(cloud_config_binding)
     .with_applied_config_server(applied_config_server.map(|server| server.configured().clone()))
     .with_user_and_project_exec_policy_rules_ignored(ignore_user_and_project_exec_policy_rules);
+    if let Some(use_memories) = overrides.use_memories {
+        config_layer_stack = config_layer_stack.with_memory_preference(use_memories)?;
+    }
     config_layer_stack.is_projectless = is_projectless;
     config_layer_stack.project_trust = project_trust;
     if strict_config {
@@ -1337,12 +1341,10 @@ fn self_contained_project_strip_policy(mitm: &TomlValue) -> bool {
     })
 }
 
-// A trusted repository can configure its sandbox, but cannot bind host credentials to a
-// new destination. Compare the actual layer merge with the same inputs minus project layers.
-pub(crate) fn validate_project_mitm_profiles<'a>(
+// Compare the same permission layers with and without the repository's overrides.
+pub(crate) fn project_permission_views<'a>(
     layers: impl Iterator<Item = (&'a ConfigLayerSource, &'a TomlValue)>,
-    managed: impl Iterator<Item = (String, Option<String>, bool)>,
-) -> io::Result<()> {
+) -> Option<(TomlValue, TomlValue)> {
     let layers: Vec<_> = layers
         .filter_map(|(source, config)| Some((source, config.get("permissions")?)))
         .collect();
@@ -1350,7 +1352,7 @@ pub(crate) fn validate_project_mitm_profiles<'a>(
         .iter()
         .any(|(source, _)| matches!(source, ConfigLayerSource::Project { .. }))
     {
-        return Ok(());
+        return None;
     }
 
     let mut trusted = TomlValue::Table(Default::default());
@@ -1365,7 +1367,18 @@ pub(crate) fn validate_project_mitm_profiles<'a>(
         }
         merge_toml_values(&mut effective, &overlay);
     }
+    Some((trusted, effective))
+}
 
+// A trusted repository can configure its sandbox, but cannot bind host credentials to a
+// new destination.
+pub(crate) fn validate_project_mitm_profiles<'a>(
+    layers: impl Iterator<Item = (&'a ConfigLayerSource, &'a TomlValue)>,
+    managed: impl Iterator<Item = (String, Option<String>, bool)>,
+) -> io::Result<()> {
+    let Some((trusted, effective)) = project_permission_views(layers) else {
+        return Ok(());
+    };
     let trusted = trusted.get("permissions").and_then(TomlValue::as_table);
     let effective = effective.get("permissions").and_then(TomlValue::as_table);
     let managed = managed.collect::<Vec<_>>();
@@ -1483,6 +1496,7 @@ fn sanitize_project_config(
                 "max_instruction_tokens",
                 "shadow_board_limit_mib",
                 "shadow_enabled",
+                "shadow_variant_split",
             ] {
                 if guardian.remove(key).is_some() {
                     ignored_keys.push(format!("features.guardianv3.{key}"));
@@ -1622,7 +1636,15 @@ async fn project_trust_context(
             .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?
     };
 
-    let discovered_root = discover_project_root(fs, cwd, project_root_markers).await?;
+    let (cwd_is_dir, checkout) = find_git_checkout(fs, cwd).await.unwrap_or_default();
+    let checkout_root = checkout.as_ref().map(|checkout| checkout.root.clone());
+    let repo_root = checkout.and_then(|checkout| checkout.trust_root);
+    // Custom markers and non-directory inputs can start a different project search.
+    let discovered_root = if project_root_markers == [".git"] && cwd_is_dir {
+        checkout_root.clone()
+    } else {
+        discover_project_root(fs, cwd, project_root_markers).await?
+    };
     let has_project_root_marker = discovered_root.is_some();
     let project_root = discovered_root.unwrap_or_else(|| cwd.clone());
     let projects = project_trust_config.projects.unwrap_or_default();
@@ -1632,8 +1654,6 @@ async fn project_trust_context(
         .first()
         .cloned()
         .unwrap_or_else(|| project_trust_key(project_root.as_path()));
-    let checkout_root = find_git_checkout_root(fs, cwd).await;
-    let repo_root = resolve_root_git_project_for_trust(fs, cwd).await;
     let repo_root_lookup_keys = repo_root
         .as_ref()
         .map(|root| normalized_project_trust_keys(root.as_path()));
@@ -1894,10 +1914,11 @@ pub async fn discover_project_root(
     Ok(None)
 }
 
-async fn find_git_checkout_root(
+/// A search from cwd also answers the default project lookup, even on a miss.
+async fn find_git_checkout(
     fs: &dyn ExecutorFileSystem,
     cwd: &AbsolutePathBuf,
-) -> Option<AbsolutePathBuf> {
+) -> Option<(bool, Option<codex_git_utils::GitCheckout>)> {
     let cwd_uri = PathUri::from_abs_path(cwd);
     let base = match fs
         .get_metadata(&cwd_uri, Default::default(), /*sandbox*/ None)
@@ -1906,31 +1927,7 @@ async fn find_git_checkout_root(
         Ok(metadata) if metadata.is_directory => cwd.clone(),
         _ => cwd.parent()?,
     };
-
-    for dir in base.ancestors() {
-        let dot_git = dir.join(".git");
-        let dot_git_uri = PathUri::from_abs_path(&dot_git);
-        let Ok(metadata) = fs
-            .get_metadata(&dot_git_uri, Default::default(), /*sandbox*/ None)
-            .await
-        else {
-            continue;
-        };
-        if metadata.is_directory
-            && fs
-                .get_metadata(
-                    &PathUri::from_abs_path(&dot_git.join("HEAD")),
-                    Default::default(),
-                    /*sandbox*/ None,
-                )
-                .await
-                .is_err()
-        {
-            continue;
-        }
-        return Some(dir);
-    }
-    None
+    Some((&base == cwd, discover_git_checkout(fs, &base).await))
 }
 
 struct LoadedProjectLayers {
@@ -2025,20 +2022,21 @@ async fn discover_project_layers(
         })
         .collect::<Vec<_>>();
     dirs.reverse();
+    let mut dirs = futures::stream::iter(dirs)
+        .map(|dir| async move {
+            let path = PathUri::from_abs_path(&dir.join(".codex"));
+            let entry = fs
+                .get_metadata(&path, Default::default(), /*sandbox*/ None)
+                .await;
+            entry.is_ok_and(|m| m.is_directory).then_some(dir)
+        })
+        .buffered(/*n*/ 256)
+        .filter_map(futures::future::ready);
 
     let mut layers = Vec::new();
     let mut startup_warnings = Vec::new();
-    for dir in dirs {
+    while let Some(dir) = dirs.next().await {
         let dot_codex_abs = dir.join(".codex");
-        let dot_codex_uri = PathUri::from_abs_path(&dot_codex_abs);
-        if !fs
-            .get_metadata(&dot_codex_uri, Default::default(), /*sandbox*/ None)
-            .await
-            .map(|metadata| metadata.is_directory)
-            .unwrap_or(false)
-        {
-            continue;
-        }
 
         let decision = trust_context.decision_for_dir(&dir);
         let disabled_reason = trust_context.disabled_reason_for_decision(&decision);

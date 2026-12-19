@@ -282,7 +282,7 @@ async fn assert_user_turn_local_image_resizes_to(
     .await;
 
     let request = mock.single_request();
-    assert!(request.has_content_kinds(&["user.text", "user.image", "user.text"]));
+    assert!(request.has_content_kinds(&["images.wrapper", "user.image", "images.wrapper"]));
     let body = request.body_json();
     let input = body
         .get("input")
@@ -1361,6 +1361,7 @@ async fn view_image_tool_returns_unsupported_message_for_text_only_model() -> an
         multi_agent_tools_in_code_mode: None,
         code_mode_all_tools_schema: None,
         compress_skill_paths: None,
+        model_etag: None,
         pathless_host_skills: None,
         priority: 1,
         additional_speed_tiers: Vec::new(),

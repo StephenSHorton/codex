@@ -10,7 +10,8 @@ async fn external_writer_snapshot_freezes_active_command_and_mcp_rows() {
             make_chatwidget_manual(/*model_override*/ None).await;
         chat.on_task_started();
         if active_mcp {
-            chat.transcript.active_cell = Some(Box::new(history_cell::new_active_mcp_tool_call(
+            let calls = ActiveMcpCalls::default();
+            calls.start(history_cell::new_active_mcp_tool_call(
                 "mcp-running".to_string(),
                 McpInvocation {
                     environment_id: None,
@@ -19,7 +20,8 @@ async fn external_writer_snapshot_freezes_active_command_and_mcp_rows() {
                     arguments: None,
                 },
                 /*animations_enabled*/ true,
-            )));
+            ));
+            chat.transcript.active_cell = Some(Box::new(calls));
         } else {
             begin_exec(&mut chat, "call-running", "sleep 5");
         }
@@ -35,6 +37,7 @@ async fn external_writer_snapshot_freezes_active_command_and_mcp_rows() {
         rendered.push(lines_to_single_string(&cell.display_lines(/*width*/ 80)));
         if active_mcp {
             assert!(cell.transcript_animation_tick().is_none());
+            assert!(!cell.is_pending_tool());
         } else {
             assert!(
                 !cell
@@ -107,8 +110,9 @@ async fn replayed_background_terminals_belong_to_the_displayed_thread() {
 async fn replayed_command_completion_preserves_tracking_without_duplicate_starts() {
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.on_task_started();
-    let mut item =
-        begin_unified_exec_startup(&mut chat, "call-replay", "process-replay", "cat replay");
+    let token = "eHh4".repeat(448);
+    let command = format!("printf '%s' '{token}' | base64 -d | git apply --whitespace=nowarn");
+    let mut item = begin_unified_exec_startup(&mut chat, "call-replay", "process-replay", &command);
     if let AppServerThreadItemPayload::CommandExecution { status, .. } = &mut item {
         *status = AppServerCommandExecutionStatus::Completed;
     }
@@ -126,14 +130,13 @@ async fn replayed_command_completion_preserves_tracking_without_duplicate_starts
 
     assert!(chat.running_commands.is_empty());
     assert!(chat.unified_exec_processes.is_empty());
-    let history = drain_insert_history(&mut rx)
-        .iter()
-        .map(|lines| lines_to_single_string(lines))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        history,
-        vec!["• Ran cat replay\n  └ (no output)\n".to_string()]
-    );
+    let history = drain_insert_history_with(&mut rx, |cell| cell.display_lines(u16::MAX));
+    assert_eq!(history.len(), 1);
+    let rendered = lines_to_single_string(&history[0]).replace(&token, "<base64>");
+    insta::assert_snapshot!(rendered, @r"
+    • Ran printf '%s' '<base64>' | base64 -d | git apply --whitespace=nowarn
+      └ (no output)
+    ");
 }
 
 #[tokio::test]
@@ -143,7 +146,8 @@ async fn replayed_completion_preserves_unrelated_running_command() {
         chat.on_task_started();
         let mut completed = begin_exec(&mut chat, "call-running", "sleep 5");
         if active_mcp {
-            chat.transcript.active_cell = Some(Box::new(history_cell::new_active_mcp_tool_call(
+            let calls = ActiveMcpCalls::default();
+            calls.start(history_cell::new_active_mcp_tool_call(
                 "mcp-running".to_string(),
                 McpInvocation {
                     environment_id: None,
@@ -152,7 +156,8 @@ async fn replayed_completion_preserves_unrelated_running_command() {
                     arguments: None,
                 },
                 /*animations_enabled*/ false,
-            )));
+            ));
+            chat.transcript.active_cell = Some(Box::new(calls));
         }
         if let AppServerThreadItemPayload::CommandExecution {
             id,
@@ -1610,7 +1615,9 @@ async fn approval_modal_patch_snapshot() -> anyhow::Result<()> {
     let ev = ApplyPatchApprovalRequestEvent {
         call_id: "call-approve-patch".into(),
         turn_id: "turn-approve-patch".into(),
-        changes,
+        changes: codex_app_server_protocol::convert_patch_changes(
+            &changes, /*environment_cwd*/ None,
+        ),
         reason: Some("The model wants to apply changes".into()),
         grant_root: Some(test_path_buf("/tmp/project")),
     };
@@ -1734,7 +1741,9 @@ async fn apply_patch_events_emit_history_cells() {
     let ev = ApplyPatchApprovalRequestEvent {
         call_id: "c1".into(),
         turn_id: "turn-c1".into(),
-        changes,
+        changes: codex_app_server_protocol::convert_patch_changes(
+            &changes, /*environment_cwd*/ None,
+        ),
         reason: None,
         grant_root: None,
     };
@@ -1815,7 +1824,10 @@ async fn apply_patch_manual_approval_adjusts_header() {
         ApplyPatchApprovalRequestEvent {
             call_id: "c1".into(),
             turn_id: "turn-c1".into(),
-            changes: proposed_changes,
+            changes: codex_app_server_protocol::convert_patch_changes(
+                &proposed_changes,
+                /*environment_cwd*/ None,
+            ),
             reason: None,
             grant_root: None,
         },
@@ -1857,7 +1869,10 @@ async fn apply_patch_manual_flow_snapshot() {
         ApplyPatchApprovalRequestEvent {
             call_id: "c1".into(),
             turn_id: "turn-c1".into(),
-            changes: proposed_changes,
+            changes: codex_app_server_protocol::convert_patch_changes(
+                &proposed_changes,
+                /*environment_cwd*/ None,
+            ),
             reason: Some("Manual review required".into()),
             grant_root: None,
         },
@@ -1900,7 +1915,9 @@ async fn apply_patch_approval_sends_op_with_call_id() {
     let ev = ApplyPatchApprovalRequestEvent {
         call_id: "call-999".into(),
         turn_id: "turn-999".into(),
-        changes,
+        changes: codex_app_server_protocol::convert_patch_changes(
+            &changes, /*environment_cwd*/ None,
+        ),
         reason: None,
         grant_root: None,
     };
@@ -1945,7 +1962,9 @@ async fn apply_patch_full_flow_integration_like() {
         ApplyPatchApprovalRequestEvent {
             call_id: "call-1".into(),
             turn_id: "turn-call-1".into(),
-            changes,
+            changes: codex_app_server_protocol::convert_patch_changes(
+                &changes, /*environment_cwd*/ None,
+            ),
             reason: None,
             grant_root: None,
         },
@@ -2020,7 +2039,9 @@ async fn apply_patch_untrusted_shows_approval_modal() -> anyhow::Result<()> {
         ApplyPatchApprovalRequestEvent {
             call_id: "call-1".into(),
             turn_id: "turn-call-1".into(),
-            changes,
+            changes: codex_app_server_protocol::convert_patch_changes(
+                &changes, /*environment_cwd*/ None,
+            ),
             reason: None,
             grant_root: None,
         },
@@ -2075,7 +2096,9 @@ async fn apply_patch_request_omits_diff_summary_from_modal() -> anyhow::Result<(
         ApplyPatchApprovalRequestEvent {
             call_id: "call-apply".into(),
             turn_id: "turn-apply".into(),
-            changes,
+            changes: codex_app_server_protocol::convert_patch_changes(
+                &changes, /*environment_cwd*/ None,
+            ),
             reason: None,
             grant_root: None,
         },

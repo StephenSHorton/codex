@@ -2282,7 +2282,7 @@ async fn interrupt_during_mcp_startup_preserves_user_input_in_history(
     };
     content.push(UserInput::Image {
         image: ImageReference::Inline {
-            image_url: OPENAI_PNG.to_string(),
+            image_url: Arc::from(OPENAI_PNG),
         },
         detail: Some(ImageDetail::High),
     });
@@ -2355,7 +2355,7 @@ async fn interrupt_during_mcp_startup_preserves_user_input_in_history(
     assert!(
         content.contains(&ContentItem::InputImage {
             image: ImageReference::Inline {
-                image_url: OPENAI_PNG.to_string()
+                image_url: Arc::from(OPENAI_PNG)
             },
             detail: Some(ImageDetail::Original),
         }),
@@ -3852,6 +3852,7 @@ async fn stdio_image_responses_are_sanitized_for_text_only_model() -> anyhow::Re
                 multi_agent_tools_in_code_mode: None,
                 code_mode_all_tools_schema: None,
                 compress_skill_paths: None,
+                model_etag: None,
                 pathless_host_skills: None,
             }],
         },

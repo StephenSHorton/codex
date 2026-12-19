@@ -534,7 +534,7 @@ impl CodexThread {
         T: Any + Send + Sync,
     {
         let active = self.session.active_turn.lock().await;
-        let task = active.as_ref()?.task.as_ref()?;
+        let task = active.as_ref()?.task()?;
         if task.turn_context.sub_id != expected_turn_id || task.cancellation_token.is_cancelled() {
             return None;
         }
@@ -545,7 +545,7 @@ impl CodexThread {
     /// Returns `None` if that turn is no longer running.
     pub async fn current_turn_model(&self, expected_turn_id: &str) -> Option<String> {
         let active = self.session.active_turn.lock().await;
-        let task = active.as_ref()?.task.as_ref()?;
+        let task = active.as_ref()?.task()?;
         if task.turn_context.sub_id != expected_turn_id || task.cancellation_token.is_cancelled() {
             return None;
         }
@@ -1001,7 +1001,7 @@ impl CodexThread {
         &self,
     ) -> Option<Vec<TurnEnvironmentSelection>> {
         let active = self.session.active_turn.lock().await;
-        let task = active.as_ref()?.task.as_ref()?;
+        let task = active.as_ref()?.task()?;
         Some(task.turn_context.initial_environments.all_selections())
     }
 
@@ -1012,7 +1012,7 @@ impl CodexThread {
         expected_turn_id: &str,
     ) -> Option<Vec<TurnEnvironmentSelection>> {
         let active = self.session.active_turn.lock().await;
-        let task = active.as_ref()?.task.as_ref()?;
+        let task = active.as_ref()?.task()?;
         if task.turn_context.sub_id != expected_turn_id || task.cancellation_token.is_cancelled() {
             return None;
         }
@@ -1036,32 +1036,23 @@ impl CodexThread {
         let active = self.session.active_turn.lock().await;
         match active.as_ref() {
             None => TurnAdmissionState::Idle,
-            Some(turn) => match &turn.turn_id {
-                Some(turn_id) if turn.admitted => TurnAdmissionState::Admitted {
-                    turn_id: turn_id.clone(),
-                },
-                turn_id => TurnAdmissionState::Pending {
-                    turn_id: turn_id.clone(),
-                },
-            },
+            Some(turn) => turn.admission(),
         }
     }
 
     /// Returns the current turn ID, including while its stop hook runs.
     pub async fn current_turn_id(&self) -> Option<String> {
-        self.session
-            .active_turn
-            .lock()
-            .await
-            .as_ref()?
-            .turn_id
-            .clone()
+        match self.turn_admission_state().await {
+            TurnAdmissionState::Idle => None,
+            TurnAdmissionState::Pending { turn_id } => turn_id,
+            TurnAdmissionState::Admitted { turn_id } => Some(turn_id),
+        }
     }
 
     /// Returns the trusted root when the expected turn is currently active.
     pub async fn active_turn_root(&self, expected_turn_id: &str) -> Option<String> {
         let active = self.session.active_turn.lock().await;
-        let task = active.as_ref()?.task.as_ref()?;
+        let task = active.as_ref()?.task()?;
         if task.turn_context.sub_id != expected_turn_id {
             return None;
         }
@@ -1414,6 +1405,14 @@ impl CodexThread {
         for item in &items {
             self.session.validate_injected_response_item(&item.item)?;
         }
+        Self::validate_item_retention(&items)?;
+        let turn_context = self.session.history_injection_context().await?;
+        self.session
+            .inject_client_response_items(items, &turn_context)
+            .await
+    }
+
+    fn validate_item_retention(items: &[InjectedResponseItem]) -> CodexResult<()> {
         let mut indexed_items = items.iter().enumerate();
         while let Some((index, item)) = indexed_items.next() {
             if matches!(
@@ -1435,12 +1434,7 @@ impl CodexThread {
                 )));
             }
         }
-
-        let turn_context = self.session.history_injection_context().await?;
-        Ok(self
-            .session
-            .inject_client_response_items(items, &turn_context)
-            .await?)
+        Ok(())
     }
 
     pub fn rollout_path(&self) -> Option<PathBuf> {
@@ -1468,13 +1462,6 @@ impl CodexThread {
     /// Returns startup metadata without the one-time initial message replay.
     pub fn startup_metadata(&self) -> &ThreadStartupMetadata {
         &self.startup_metadata
-    }
-
-    /// Whether this live thread joined the Daybreak propagation experiment at startup.
-    pub fn daybreak_program_propagation_enrolled(&self) -> bool {
-        self.thread_extension_data()
-            .get::<crate::agent::helper_daybreak::Enrollment>()
-            .is_some()
     }
 
     pub(crate) fn is_running(&self) -> bool {
@@ -1958,6 +1945,17 @@ impl CodexThread {
         arguments: Option<serde_json::Value>,
         meta: Option<serde_json::Value>,
     ) -> anyhow::Result<CallToolResult> {
+        // Direct calls skip the model's per-action approval checks.
+        if server == codex_mcp::CODEX_APPS_MCP_SERVER_NAME
+            && self
+                .thread_extension_data()
+                .get::<crate::DenyUserReviewedAppActions>()
+                .is_some()
+        {
+            return Ok(CallToolResult::from_error_text(
+                "Direct app tool calls are unavailable on this thread.".into(),
+            ));
+        }
         self.session.refresh_mcp_if_dirty().await;
         if crate::search_mcp::can_route_to_web_run(
             server,

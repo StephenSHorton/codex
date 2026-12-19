@@ -80,6 +80,9 @@ pub(crate) fn resolve_usage_hints(
             omit_update_plan_instructions,
             max_concurrency,
             config_tools_enabled,
+            tools_in_code_mode: multi_agent_messages
+                .tools_in_code_mode
+                .unwrap_or(!config.non_code_mode_only),
             wait_agent_enabled: config.wait_agent_enabled,
             expose_model_overrides: config.expose_spawn_agent_model_overrides,
         })
@@ -210,7 +213,8 @@ mod ultracode_tests {
     use crate::session::TurnInput;
     use crate::session::UserInputMetadata;
     use crate::session::tests::make_session_and_context;
-    use crate::session::turn::run_hooks_and_record_input_entries;
+    use crate::session::turn_recording::Recording;
+    use crate::session::turn_recording::run_hooks_and_record_input_entries;
     use codex_extension_api::NativeRealtimeOrigin;
     use codex_thread_store::PersistContext;
     use codex_user_input::ResolvedUserInput;
@@ -271,7 +275,7 @@ mod ultracode_tests {
             turn.model_info(),
             Some(&[typed("ultracode investigate a flaky test")]),
             &[],
-            PersistContext::Standard,
+            Recording::Live(PersistContext::Standard),
         )
         .await
         .unwrap();
@@ -290,7 +294,7 @@ mod ultracode_tests {
                 typed("plain").into(),
                 typed("Please ultracode this refactor and verify it").into(),
             ],
-            PersistContext::SteeredUserInput,
+            Recording::Live(PersistContext::SteeredUserInput),
         )
         .await
         .unwrap();

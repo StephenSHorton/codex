@@ -17,7 +17,6 @@ use crate::tools::sandboxing::Approvable;
 use crate::tools::sandboxing::ApprovalAction;
 use crate::tools::sandboxing::ExecApprovalRequirement;
 use crate::tools::sandboxing::SandboxAttempt;
-use crate::tools::sandboxing::Sandboxable;
 use crate::tools::sandboxing::ToolCtx;
 use crate::tools::sandboxing::ToolError;
 use crate::tools::sandboxing::ToolRuntime;
@@ -295,7 +294,7 @@ async fn request_permissions_routes_to_guardian_when_reviewer_is_enabled() {
         .get_or_init(crate::context::NodeReplReviewEvidence::default);
     let image = UserInput::Image {
         image: ImageReference::Inline {
-            image_url: image_url.to_string(),
+            image_url: Arc::from(image_url),
         },
         detail: None,
     };
@@ -631,11 +630,7 @@ async fn guardian_allows_exec_command_additional_permissions_requests_past_polic
         .permissions
         .set_permission_profile(codex_protocol::models::PermissionProfile::Disabled)
         .expect("test setup should allow disabling the permission profile");
-    let TurnEnvironmentState::Ready(environment) =
-        &mut turn_context_raw.initial_environments.environments[0]
-    else {
-        panic!("default environment should be ready");
-    };
+    let environment = turn_context_raw.initial_environments.ready_mut(/*index*/ 0);
     environment.config_mut().permission_profile =
         config.permissions.permission_profile_state().snapshot();
     config.codex_linux_sandbox_exe = codex_linux_sandbox_exe_or_skip!();
@@ -751,11 +746,7 @@ async fn strict_auto_review_turn_grant_forces_guardian_for_exec_command_policy_s
             network: NetworkSandboxPolicy::Restricted,
         })
         .expect("test setup should allow external sandbox permissions");
-    let TurnEnvironmentState::Ready(environment) =
-        &mut turn_context_raw.initial_environments.environments[0]
-    else {
-        panic!("default environment should be ready");
-    };
+    let environment = turn_context_raw.initial_environments.ready_mut(/*index*/ 0);
     environment.config_mut().permission_profile =
         config.permissions.permission_profile_state().snapshot();
     config.approvals_reviewer = ApprovalsReviewer::User;
@@ -856,8 +847,7 @@ async fn network_approval_uses_published_task_authority_within_same_turn(
         let task = active
             .as_ref()
             .expect("active turn")
-            .task
-            .as_ref()
+            .task()
             .expect("active task");
         let mut settings = task.turn_context.next_step_settings.load_full();
         update_selected_settings_for_test(Arc::make_mut(&mut settings), |selected| {
@@ -1014,12 +1004,6 @@ async fn sandbox_denied_retry_uses_the_action_policy_and_reviewer() {
                 tty: false,
                 proposed_execpolicy_amendment: None,
             })
-        }
-    }
-
-    impl Sandboxable for DeniedOnceRuntime {
-        fn sandbox_preference(&self) -> codex_sandboxing::SandboxablePreference {
-            codex_sandboxing::SandboxablePreference::Auto
         }
     }
 

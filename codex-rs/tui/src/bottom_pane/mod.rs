@@ -19,8 +19,8 @@
 //! Inline banners sit above the composer. Number shortcuts apply only to an empty, idle composer;
 //! drafts, paste bursts, and active dialogs keep their normal input routing.
 //! Owned transcripts separate activity from the transcript and reserve their shared hint row
-//! below activity and previews, above the composer. Disabling composer input dismisses transient
-//! searches and restores the draft they temporarily replaced.
+//! below activity and queued messages, above the question panel or composer. Disabling composer
+//! input dismisses transient searches and restores the draft they temporarily replaced.
 pub(crate) use chat_composer::CommandPopupPlacement;
 pub(crate) use chat_composer::ComposerRenderOptions;
 pub(crate) use chat_composer::TranscriptFooter;
@@ -33,6 +33,7 @@ pub(crate) use status_line::StatusLine;
 pub(crate) use status_line::StatusLineFocus;
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use crate::activation_key_guard::ActivationKeyGuard;
 use crate::activation_key_guard::ActivationKeySuppression;
@@ -75,7 +76,6 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
-use ratatui::text::Span;
 use ratatui::widgets::Paragraph;
 use std::time::Duration;
 use std::time::Instant;
@@ -124,7 +124,6 @@ pub(crate) use approval_overlay::PermissionsApprovalRequest;
 pub(crate) use approval_overlay::format_requested_permissions_rule;
 pub(crate) use async_questions::AsyncQuestions;
 pub(crate) use async_questions::QuestionState;
-pub(crate) use async_questions::QuestionSubmission;
 pub(crate) use mcp_server_elicitation::McpServerElicitationFormRequest;
 pub(crate) use mcp_server_elicitation::McpServerElicitationOverlay;
 pub(crate) use request_user_input::RequestUserInputOverlay;
@@ -212,6 +211,7 @@ pub(crate) use feedback_view::feedback_classification;
 pub(crate) use feedback_view::feedback_consent_params;
 pub(crate) use feedback_view::feedback_selection_params;
 pub(crate) use feedback_view::feedback_success_cell;
+pub(crate) use skill_popup::CloudSkillList;
 pub(crate) use skills_toggle_view::SkillsToggleItem;
 pub(crate) use skills_toggle_view::SkillsToggleView;
 pub(crate) use status_line_setup::StatusLineItem;
@@ -245,6 +245,7 @@ mod startup;
 mod textarea;
 pub(crate) use textarea::TextArea;
 pub(crate) use textarea::TextAreaState;
+pub(crate) use textarea::VimCounts;
 mod unified_exec_footer;
 pub(crate) use feedback_note_view::FeedbackNoteView;
 pub(crate) use hooks_browser_view::HooksBrowserView;
@@ -324,7 +325,8 @@ pub(crate) struct BottomPane {
 
     /// Stack of views displayed instead of the composer (e.g. popups/modals).
     view_stack: Vec<Box<dyn BottomPaneView>>,
-    pub(crate) archive_prompt_needs_redraw: bool,
+    drawn_sign_in: Option<AppLinkElicitationTarget>,
+    prompt_needs_redraw: bool,
     pub(crate) key_chord_reset_requested: bool,
     pub(crate) key_chord_pending: bool,
     warnings_view: Option<warnings_view::WarningsView>,
@@ -433,7 +435,8 @@ impl BottomPane {
         Self {
             composer,
             view_stack: Vec::new(),
-            archive_prompt_needs_redraw: false,
+            drawn_sign_in: None,
+            prompt_needs_redraw: false,
             key_chord_reset_requested: false,
             key_chord_pending: false,
             warnings_view: None,
@@ -467,10 +470,7 @@ impl BottomPane {
         }
     }
 
-    pub(crate) fn set_cloud_account_skills(
-        &mut self,
-        skills: Vec<codex_core_plugins::remote::AccountSkill>,
-    ) {
+    pub(crate) fn set_cloud_account_skills(&mut self, skills: CloudSkillList) {
         self.composer.set_cloud_account_skills(skills);
         self.request_redraw();
     }
@@ -764,6 +764,9 @@ impl BottomPane {
 
     pub(crate) fn set_parent_owned_thread(&mut self) {
         self.composer.set_parent_owned_thread();
+        if let Some(questions) = &mut self.questions {
+            questions.set_expanded(/*expanded*/ false);
+        }
         self.request_redraw();
     }
 
@@ -852,7 +855,7 @@ impl BottomPane {
         // reveal an armed archive choice when the new prompt closes.
         if self.active_view_id() == Some(ARCHIVE_CONFIRMATION_VIEW_ID) {
             self.view_stack.pop();
-            self.archive_prompt_needs_redraw = true;
+            self.prompt_needs_redraw = true;
         }
         self.view_stack.push(view);
         self.schedule_active_view_frame();
@@ -863,8 +866,7 @@ impl BottomPane {
         if let Some(view) = self.view_stack.pop() {
             // Input can still target the last frame even if another prompt arrives
             // and resolves before the next draw.
-            self.archive_prompt_needs_redraw |=
-                view.view_id() == Some(ARCHIVE_CONFIRMATION_VIEW_ID);
+            self.prompt_needs_redraw |= view.view_id() == Some(ARCHIVE_CONFIRMATION_VIEW_ID);
             match completion {
                 Some(ViewCompletion::Accepted) => {
                     while self
@@ -986,8 +988,7 @@ impl BottomPane {
             self.handle_draft_handoff_key(key, /*allow_submit*/ false);
             return InputResult::None;
         }
-        self.archive_prompt_needs_redraw |=
-            self.active_view_id() == Some(ARCHIVE_CONFIRMATION_VIEW_ID);
+        self.prompt_needs_redraw |= self.active_view_id() == Some(ARCHIVE_CONFIRMATION_VIEW_ID);
         self.view_stack.clear();
         self.warnings_view = None;
         self.clear_delayed_prompts();
@@ -1462,17 +1463,17 @@ impl BottomPane {
         self.request_redraw();
     }
 
-    pub(crate) fn set_remote_image_urls(&mut self, urls: Vec<String>) {
+    pub(crate) fn set_remote_image_urls(&mut self, urls: Vec<Arc<str>>) {
         self.composer
             .edit_stored_draft(|composer| composer.set_remote_image_urls(urls));
         self.request_redraw();
     }
 
-    pub(crate) fn remote_image_urls(&self) -> Vec<String> {
+    pub(crate) fn remote_image_urls(&self) -> Vec<Arc<str>> {
         self.composer.remote_image_urls()
     }
 
-    pub(crate) fn take_remote_image_urls(&mut self) -> Vec<String> {
+    pub(crate) fn take_remote_image_urls(&mut self) -> Vec<Arc<str>> {
         let urls = self.composer.take_remote_image_urls();
         self.request_redraw();
         urls
@@ -2042,16 +2043,11 @@ impl BottomPane {
     }
 
     pub(crate) fn terminal_title_requires_action(&self) -> bool {
-        self.questions
-            .as_ref()
-            .is_some_and(|q| q.unanswered_count() > 0)
-            || self
-                .active_view()
-                .is_some_and(bottom_pane_view::BottomPaneView::terminal_title_requires_action)
+        self.active_view()
+            .is_some_and(bottom_pane_view::BottomPaneView::terminal_title_requires_action)
     }
 
     /// Include requests behind a picker or delayed while the user is typing.
-    /// Async questions only block once the agent is no longer running.
     pub(crate) fn program_status_blocked_kind(&self) -> Option<ProgramStatusKind> {
         self.view_stack
             .iter()
@@ -2067,14 +2063,6 @@ impl BottomPane {
                 self.delayed_approval_requests
                     .front()
                     .map(|delayed| delayed.request.program_status_blocked_kind())
-            })
-            .or_else(|| {
-                (!self.is_task_running()
-                    && self
-                        .questions
-                        .as_ref()
-                        .is_some_and(|questions| questions.unanswered_count() > 0))
-                .then_some(ProgramStatusKind::Question)
             })
     }
 
@@ -2092,8 +2080,16 @@ impl BottomPane {
         !self.view_stack.is_empty()
     }
 
+    pub(crate) fn begin_prompt_draw(&mut self) {
+        self.prompt_needs_redraw = false;
+        self.drawn_sign_in = self
+            .active_view()
+            .and_then(BottomPaneView::sign_in_target)
+            .cloned();
+    }
+
     pub(crate) fn queued_prompt_needs_draw(&self) -> bool {
-        self.archive_prompt_needs_redraw
+        self.prompt_needs_redraw
             || self
                 .active_view()
                 .is_some_and(BottomPaneView::queued_prompt_needs_draw)
@@ -2516,6 +2512,9 @@ impl BottomPane {
             if !view.dismiss_app_server_request(request) {
                 continue;
             }
+            // The stack can change between frames. Only guard a link the user saw.
+            self.prompt_needs_redraw |= self.drawn_sign_in.is_some()
+                && view.sign_in_target() == self.drawn_sign_in.as_ref();
             view_changed = true;
             if view.is_complete() {
                 completed_indices.push(index);
@@ -2822,37 +2821,44 @@ impl BottomPane {
                 );
             }
             let has_pending_thread_approvals = !self.pending_thread_approvals.is_empty();
-            let has_questions = self
-                .questions
-                .as_ref()
-                .is_some_and(|q| q.unanswered_count() > 0);
-            let has_pending_input = has_questions
-                || !self.pending_input_preview.queued_messages.is_empty()
+            let question_editor = self.questions.as_ref().filter(|q| q.expanded);
+            let question_summary = self.question_summary(options);
+            options.question_preview = question_summary.is_some();
+            let has_outgoing = !self.pending_input_preview.queued_messages.is_empty()
                 || !self.pending_input_preview.pending_steers.is_empty()
                 || !self.pending_input_preview.rejected_steers.is_empty();
+            let needs_question_gap = options.question_preview && options.composer_gap.is_none();
+            let has_pending_input = has_outgoing || needs_question_gap;
             let has_status_or_footer = self.status_widget().is_some()
                 || self.hook_status_message.is_some()
                 || !self.unified_exec_footer.is_empty();
-            let has_inline_previews = has_pending_thread_approvals || has_pending_input;
+            let has_inline_previews =
+                has_pending_thread_approvals || has_outgoing || options.question_preview;
             if !has_inline_previews
+                && question_editor.is_none()
                 && self.status_widget().is_some()
                 && let Some(tip) = options.working_tip
             {
                 flex.push(/*flex*/ 1, RenderableItem::Borrowed(tip));
             }
-            if has_inline_previews && has_status_or_footer {
-                flex.push(/*flex*/ 0, RenderableItem::Owned("".into()));
+            // Reserve activity and approval rows before the question; let spacing yield first.
+            let separator_flex = i32::from(options.question_preview);
+            let content_flex = i32::from(!options.question_preview);
+            if has_status_or_footer && (has_pending_thread_approvals || has_pending_input) {
+                flex.push(separator_flex, RenderableItem::Owned("".into()));
             }
             flex.push(
-                /*flex*/ 1,
+                content_flex,
                 RenderableItem::Borrowed(&self.pending_thread_approvals),
             );
             if has_pending_thread_approvals && has_pending_input {
-                flex.push(/*flex*/ 0, RenderableItem::Owned("".into()));
+                flex.push(separator_flex, RenderableItem::Owned("".into()));
             }
             flex.push(
-                /*flex*/ 1,
-                if has_questions {
+                content_flex,
+                if let Some(summary) = question_summary {
+                    RenderableItem::Owned(Box::new(summary))
+                } else if self.has_pending_questions() {
                     RenderableItem::Owned(Box::new(
                         pending_input_preview::PendingInputPreviewContent(
                             &self.pending_input_preview,
@@ -2862,30 +2868,19 @@ impl BottomPane {
                     RenderableItem::Borrowed(&self.pending_input_preview)
                 },
             );
-            let question_editor = self.questions.as_ref().filter(|q| q.expanded);
             // An empty shared gap already separates activity from the composer.
             if !has_inline_previews
                 && has_status_or_footer
                 && options.composer_gap.is_none_or(|gap| gap.needs_separator)
-                && question_editor.is_none_or(|q| q.unanswered_count() > 1)
+                && question_editor.is_none()
             {
                 flex.push(/*flex*/ 0, RenderableItem::Owned("".into()));
             }
-            let question_summary = self.question_summary(Instant::now());
             // History overlays must not clear the status and previews above this composer.
             if options.command_popup_placement == CommandPopupPlacement::Overlay
-                && (has_status_or_footer
-                    || has_inline_previews
-                    || self.inline_banner.is_some()
-                    || question_summary.is_some())
+                && (has_status_or_footer || has_inline_previews || self.inline_banner.is_some())
             {
                 options.command_popup_placement = CommandPopupPlacement::AboveComposer;
-            }
-            if let Some(summary) = question_summary {
-                flex.push(
-                    /*flex*/ 0,
-                    RenderableItem::Owned(Box::new(Paragraph::new(summary))),
-                );
             }
             let mut flex2 = FlexRenderable::new();
             // Clip spacing and hints before activity and previews when the composer is tall.
@@ -2895,7 +2890,9 @@ impl BottomPane {
                     column.push(/*flex*/ 1, RenderableItem::Owned("".into()));
                 }
                 column.push(/*flex*/ 0, RenderableItem::Owned(flex.into()));
-                column.push(/*flex*/ 1, RenderableItem::Borrowed(gap));
+                if !options.question_preview {
+                    column.push(/*flex*/ 1, RenderableItem::Borrowed(gap));
+                }
                 column.into()
             } else {
                 flex.into()
@@ -2903,7 +2900,9 @@ impl BottomPane {
             flex2.push(/*flex*/ 1, RenderableItem::Owned(above_composer));
             let composer: RenderableItem<'_> = if let Some(questions) = question_editor {
                 RenderableItem::Borrowed(questions.as_ref())
-            } else if options.max_height.is_none()
+            } else if !options.question_preview
+                && !options.unfocused
+                && options.max_height.is_none()
                 && options.stream_interrupt_key.is_none()
                 && options.image_previews.is_none()
                 && options.textarea_right_reserve == 0
@@ -3013,16 +3012,8 @@ impl Renderable for ChatComposerPresentation<'_> {
         self.composer.cursor_pos_with_options(area, self.options)
     }
 
-    fn cursor_style(&self, area: Rect) -> crossterm::cursor::SetCursorStyle {
-        if self
-            .options
-            .footer
-            .is_some_and(|footer| footer.is_interactive)
-        {
-            crossterm::cursor::SetCursorStyle::SteadyBar
-        } else {
-            self.composer.cursor_style(area)
-        }
+    fn cursor_style(&self, _area: Rect) -> crossterm::cursor::SetCursorStyle {
+        self.composer.cursor_style_with_options(self.options)
     }
 }
 
@@ -3084,7 +3075,7 @@ mod tests {
         lines.join("\n")
     }
 
-    fn render_snapshot(pane: &impl Renderable, area: Rect) -> String {
+    pub(super) fn render_snapshot(pane: &impl Renderable, area: Rect) -> String {
         let mut buf = Buffer::empty(area);
         pane.render(area, &mut buf);
         snapshot_buffer(&buf)
@@ -4257,8 +4248,8 @@ mod tests {
         });
 
         pane.set_remote_image_urls(vec![
-            "https://example.com/one.png".to_string(),
-            "data:image/png;base64,aGVsbG8=".to_string(),
+            Arc::from("https://example.com/one.png"),
+            Arc::from("data:image/png;base64,aGVsbG8="),
         ]);
 
         assert_eq!(pane.composer_text(), "");
@@ -4286,7 +4277,7 @@ mod tests {
             skills: Some(Vec::new()),
         });
 
-        pane.set_remote_image_urls(vec!["https://example.com/one.png".to_string()]);
+        pane.set_remote_image_urls(vec![Arc::from("https://example.com/one.png")]);
         assert_eq!(pane.remote_image_urls().len(), 1);
 
         pane.drain_pending_submission_state();

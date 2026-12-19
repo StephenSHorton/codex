@@ -4,6 +4,7 @@
 //! request/response plumbing out of `App` and `ChatWidget`.
 
 mod account;
+mod cloud_fork;
 pub(crate) use account::SessionAccount;
 #[cfg(test)]
 #[path = "app_server_session/cloud_project_tests.rs"]
@@ -42,6 +43,7 @@ pub(crate) use history::HISTORY_ITEM_PAGE_LIMIT;
 pub(crate) use history::HISTORY_ITEM_SCAN_LIMIT;
 pub(crate) use history::HistoryHydrationScope;
 pub(crate) use history::INITIAL_HISTORY_TURN_LIMIT;
+pub(crate) use history::IncompleteExport;
 pub(crate) use history::thread_items_page_params;
 pub(crate) use side_chat_history::SideChat;
 pub(crate) use side_chat_history::side_chat_prompt_preview;
@@ -275,6 +277,12 @@ fn bootstrap_request_error(context: &'static str, err: TypedRequestError) -> col
     color_eyre::Report::new(err).wrap_err(message)
 }
 
+pub(crate) fn is_detached_cloud_thread_read(error: &TypedRequestError) -> bool {
+    matches!(error, TypedRequestError::Server { method, source }
+        if method == "thread/read"
+            && source.message == "Open this cloud conversation before reading its transcript.")
+}
+
 pub(crate) fn is_method_not_found(error: &TypedRequestError) -> bool {
     let TypedRequestError::Server { method, source } = error else {
         return false;
@@ -446,6 +454,7 @@ pub(crate) struct AppServerSession {
     cloud_turn_settings: user_message_submission::PendingCloudTurnSettings,
     default_model: Option<String>,
     available_models: Vec<ModelPreset>,
+    pub(crate) chatgpt_identity: Option<(String, String)>,
     catalog_provider: Option<String>,
     // Compare fresh launches to the config that supplied the cached catalog, even after /new.
     catalog_override: Option<Arc<codex_protocol::openai_models::ModelsResponse>>,
@@ -752,6 +761,7 @@ impl AppServerSession {
             cloud_turn_settings: Default::default(),
             default_model: None,
             available_models: Vec::new(),
+            chatgpt_identity: None,
             catalog_provider: None,
             catalog_override: None,
             prefetched_model_list: None,
@@ -1254,6 +1264,7 @@ impl AppServerSession {
         self.catalog_provider.clone_from(&catalog_provider);
         self.catalog_override = config.model_catalog.clone().map(Arc::new);
 
+        self.chatgpt_identity = chatgpt_identity(&account);
         let account = SessionAccount::from(account);
         Ok(AppServerBootstrap {
             duration: started_at.elapsed(),
@@ -1303,6 +1314,7 @@ impl AppServerSession {
         if let codex_app_server_client::AppServerEvent::ServerNotification(notification) = &event {
             match notification.as_ref() {
                 codex_app_server_protocol::ServerNotification::AccountUpdated(_) => {
+                    self.chatgpt_identity = None;
                     self.default_model = None;
                     self.available_models.clear();
                 }
@@ -1794,7 +1806,24 @@ impl AppServerSession {
         config_source: ForkConfigSource<'_>,
     ) -> Result<AppServerStartedThread> {
         if self.thread_params_mode == ThreadParamsMode::Cloud {
-            color_eyre::eyre::bail!("Cloud conversations cannot be forked in the TUI yet.");
+            color_eyre::eyre::ensure!(
+                presentation == ForkPresentation::Regular,
+                "Cloud side chats are unavailable."
+            );
+            color_eyre::eyre::ensure!(
+                before_turn_id.is_none()
+                    && goal_continuation == ForkGoalContinuation::StartIfIdle
+                    && (permission_mode == ForkPermissionMode::InheritSaved
+                        || permission_mode == ForkPermissionMode::Launch(Default::default())),
+                "Cloud does not support this fork position or configuration."
+            );
+            return Box::pin(self.fork_cloud_thread(
+                local_settings,
+                config,
+                thread_id,
+                last_turn_id,
+            ))
+            .await;
         }
         self.thread_tool_transport()
             .check_namespace(&self.request_handle, &config.cwd)
@@ -2995,6 +3024,17 @@ pub(crate) fn confirm_added_directories(
     Ok(())
 }
 
+pub(crate) fn chatgpt_identity(account: &GetAccountResponse) -> Option<(String, String)> {
+    Some((
+        account.user_id.clone()?,
+        account
+            .workspace_routing
+            .as_ref()?
+            .chatgpt_account_id
+            .clone(),
+    ))
+}
+
 pub(crate) fn workspace_display(
     name: Option<String>,
     routing: Option<codex_app_server_protocol::WorkspaceRouting>,
@@ -3056,7 +3096,7 @@ pub(crate) fn model_preset_from_api_model(model: ApiModel) -> ModelPreset {
     ModelPreset {
         id: model.id,
         model: model.model,
-        display_name: model.display_name,
+        display_name: crate::model_catalog::format_model_display_name(&model.display_name),
         description: model.description,
         model_specialty: model.model_specialty,
         default_reasoning_effort: model.default_reasoning_effort,
@@ -5789,7 +5829,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cloud_fork_is_rejected_before_sending_local_settings() {
+    async fn cloud_fork_opens_only_the_child_and_reports_its_id_on_failure() {
+        use codex_app_server_client::CloudOperation;
+
         let temp_dir = tempfile::tempdir().expect("tempdir");
         let config = build_config(&temp_dir).await;
         let (client, mut commands, _events) =
@@ -5799,21 +5841,52 @@ mod tests {
             AppServerClient::Cloud(client),
             ThreadParamsMode::Cloud,
         );
-
+        let parent = ThreadId::new();
+        let settings = crate::test_support::client_settings(&config);
+        let (invalid, ()) = tokio::join!(
+            app_server.fork_thread(&settings, config.clone(), parent),
+            async {
+                let fork = commands.recv().await.unwrap();
+                let alias = parent.to_string().replace('-', "");
+                fork.response.send(Ok(Ok(alias.into()))).unwrap();
+            }
+        );
+        assert!(invalid.unwrap_err().to_string().contains("invalid fork ID"));
+        let child = "019b7d6d-65cc-75b5-bf5b-74f249456a23";
+        let worker = tokio::spawn(async move {
+            let fork = commands.recv().await.unwrap();
+            assert!(matches!(fork.operation,
+                CloudOperation::ForkThread { thread_id, last_turn_id: None } if thread_id == parent.to_string()));
+            fork.response.send(Ok(Ok(child.into()))).unwrap();
+            let prepare = commands.recv().await.unwrap();
+            let CloudOperation::PrepareThreadResume { params, .. } = prepare.operation else {
+                panic!("expected provisional attachment");
+            };
+            assert_eq!(
+                *params,
+                ThreadResumeParams {
+                    thread_id: child.to_string(),
+                    exclude_turns: true,
+                    ..Default::default()
+                }
+            );
+            let offline = std::io::Error::other("offline");
+            prepare.response.send(Err(offline)).unwrap();
+        });
         let error = app_server
-            .fork_thread(
-                &crate::test_support::client_settings(&config),
+            .fork_thread_with_permission_mode(
+                &settings,
                 config,
-                ThreadId::new(),
+                parent,
+                ForkPermissionMode::Launch(Default::default()),
             )
             .await
-            .expect_err("cloud fork should be unavailable");
-
-        assert_eq!(
-            error.to_string(),
-            "Cloud conversations cannot be forked in the TUI yet."
-        );
-        assert!(commands.try_recv().is_err());
+            .expect_err("the attachment failed");
+        worker.await.unwrap();
+        let message = error.to_string();
+        insta::assert_snapshot!(message.lines().next().unwrap(),
+            @"Fork created. To open it, run codex --cloud resume 019b7d6d-65cc-75b5-bf5b-74f249456a23.");
+        assert!(message.contains("offline"));
     }
 
     #[tokio::test]
@@ -6023,6 +6096,7 @@ mod tests {
                         ),
                         ThreadItem::untimed(
                             codex_app_server_protocol::ThreadItemPayload::AgentMessage {
+                                file_environment: None,
                                 moderation: None,
                                 id: "assistant-1".to_string(),
                                 text: "assistant reply".to_string(),
