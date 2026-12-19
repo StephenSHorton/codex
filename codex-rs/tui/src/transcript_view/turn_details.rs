@@ -280,6 +280,9 @@ impl TurnDetails {
             let markdown = any.downcast_ref::<AgentMarkdownCell>();
             let phase = markdown.and_then(|message| message.phase.as_ref());
             let calls = cell.tool_call_labels();
+            let plugin = any
+                .downcast_ref::<crate::history_cell::McpToolCallCell>()
+                .filter(|call| call.plugin_chat());
             if let Some(done) = any.downcast_ref::<FinalMessageSeparator>() {
                 // /review can complete another turn under the same prompt.
                 // A live timestamp can arrive immediately after an untimed replay marker.
@@ -298,6 +301,7 @@ impl TurnDetails {
                 // An answer item can finish before its turn succeeds.
                 fold |= separator.is_some();
             } else if fold
+                && !plugin.is_some_and(|call| call.keep_plugin_event())
                 && phase != Some(&MessagePhase::PartialAnswer)
                 && has_prompt
                 && (!calls.is_empty()
@@ -316,7 +320,10 @@ impl TurnDetails {
                 self.pending.push((start + index, calls.clone()));
             }
             // Keep the patch's inline diff disclosure available for approval.
-            if calls.is_empty() || any.is::<crate::history_cell::PatchHistoryCell>() {
+            if calls.is_empty()
+                || plugin.is_some()
+                || any.is::<crate::history_cell::PatchHistoryCell>()
+            {
                 group.finish(rows, cells);
             } else {
                 if let Some(exec) = any.downcast_ref::<crate::exec_cell::ExecCell>()

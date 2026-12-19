@@ -12,6 +12,14 @@ An optional `usage` tool in the terminal manifest receives the default Codex rat
 
 The manifest supplies the incoming tool and field, refresh triggers, sections, links and optional watch command. A renderer can return optional badge text in `detail` (older renderers use `lead`). The service owns the meaning of notifications and actions. On Unix, the optional `socket` and `receiptField` enable a short-lived receipt for typed input or confirmed panel actions. Services must validate their peer and bind receipts to the thread and turn. An automatic wake is never proof of typed input.
 
+### Chat and automatic notifications
+
+Opt in per tool with `chatLabels`, a map of tool names to short labels. A more specific `tool.action` key wins for calls with an `action` argument. The local server's labeled calls show the extension title and optional `chatAccent` (#RRGGBB). Expand a call to inspect its original arguments and output. Unlisted tools keep the standard presentation. The chat rows are display only and cannot run actions.
+
+For a labeled `incoming` call, Codex reads the array named by `incomingField` from its JSON text result. Each row can include `from`, `from_kind`, `reason`, `thread`, `thread_title` and `text`. The longest matching phrase in `chatEvents` within the first 512 bytes of text supplies an event label. Use `chatCardUrl` to link a team#number reference to a fixed HTTPS origin with `{team}` and `{number}` in the path. Omit it for ambiguous references across servers.
+
+Set `automaticMessage` to the exact fixed queue message beginning with `automaticPrefix` and provide `automaticLabel` for its compact chat row. This display match never proves who sent a prompt. Only a queue admission for that exact message gets request-local guidance to skip introductory commentary and routine acknowledgments. Steering clears the guidance. No assistant output is filtered. Keep notification bodies in the inbox tool result, outside the queue message.
+
 ## Build and check
 
 For a development build, follow the [source build instructions](../docs/install.md) and use this checkout’s pinned Rust toolchain. The updater uses Python 3.11+, Git, curl, Rust, ripgrep and the Apple command-line tools. It verifies the pinned V8 downloads and builds the CLI, code mode host and exec server. The extension fixture uses only Python’s standard library and loopback services.

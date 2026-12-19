@@ -56,6 +56,7 @@ use crate::session::sampling_interrupt::SamplingInterrupt;
 use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
+use crate::session::turn_input::TerminalWake;
 use crate::session::turn_recording::Recording;
 use crate::session::turn_recording::run_hooks_and_record_input_entries;
 use crate::session::turn_recording::turn_input_has_uploaded_audio_file;
@@ -2253,6 +2254,9 @@ async fn run_sampling_request(
         // Request-only so the explicit delegation hint cannot leak into forks or later turns.
         if turn_context.extension_data.get::<Ultracode>().is_some() {
             prompt_input.push(Ultracode::instruction());
+        }
+        if turn_context.extension_data.get::<TerminalWake>().is_some() {
+            prompt_input.push(TerminalWake::instruction());
         }
         let mut prompt = build_prompt(
             prompt_input,

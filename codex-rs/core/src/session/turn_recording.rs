@@ -273,6 +273,12 @@ pub(crate) async fn run_hooks_and_record_input_entries(
             }
         }
     }
+    // A user steer takes precedence over background notification guidance.
+    if accepted_user_input && persist_context == PersistContext::SteeredUserInput {
+        turn_context
+            .extension_data
+            .remove::<super::turn_input::TerminalWake>();
+    }
     if checkpoint_agent_mail {
         sess.ensure_rollout_materialized(persist_context).await;
     }

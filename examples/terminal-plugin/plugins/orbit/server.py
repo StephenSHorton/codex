@@ -33,7 +33,13 @@ def call(name, args):
     if name == "passes":
         return {"label": "Lunar flyby", "description": "Altitude 120 km"}
     if name == "signals":
-        return {"transmissions": [{"text": "OrbitSignal42"}]}
+        return {
+            "transmissions": [{
+                "thread": "orbit#42",
+                "thread_title": "Antenna aligned",
+                "text": "OrbitSignal42",
+            }]
+        }
     if name == "telemetry":
         return {"text": "The Orbit status line shows your thread and agent state."}
     if name == "render":

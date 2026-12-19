@@ -58,6 +58,7 @@ fn mcp_auth_status_label(status: McpAuthStatus) -> &'static str {
 pub(crate) struct McpToolCallCell {
     call_id: String,
     invocation: McpInvocation,
+    chat: Option<super::plugin_chat::Chat>,
     progress: Option<String>,
     start_time: Instant,
     duration: Option<Duration>,
@@ -100,8 +101,18 @@ impl McpToolCallCell {
         invocation: McpInvocation,
         animations_enabled: bool,
     ) -> Self {
+        let chat = invocation
+            .environment_id
+            .as_deref()
+            .is_none_or(|s| s == "local")
+            .then(|| codex_config::terminal_plugin::by_server(&invocation.server))
+            .flatten()
+            .and_then(|p| {
+                super::plugin_chat::Chat::new(p, &invocation.tool, invocation.arguments.as_ref())
+            });
         Self {
             call_id,
+            chat,
             invocation,
             progress: None,
             start_time: Instant::now(),
@@ -135,10 +146,40 @@ impl McpToolCallCell {
         duration: Duration,
         result: Result<codex_protocol::mcp::CallToolResult, String>,
     ) {
+        if let Some(chat) = &mut self.chat
+            && let Ok(output) = &result
+            && let Some(plugin) = codex_config::terminal_plugin::by_server(&self.invocation.server)
+        {
+            chat.finish(plugin, &output.content);
+        }
         let result = result.map(|result| McpToolResult::new(result, self.result_kind()));
         self.progress = None;
         self.duration = Some(duration);
         self.result = Some(result);
+    }
+
+    pub(crate) fn plugin_chat(&self) -> bool {
+        self.chat.is_some()
+    }
+
+    pub(crate) fn keep_plugin_event(&self) -> bool {
+        self.chat
+            .as_ref()
+            .is_some_and(|chat| chat.important() || self.success() == Some(false))
+    }
+
+    fn plugin_lines(&self, width: u16) -> Option<Vec<HyperlinkLine>> {
+        let chat = self.chat.as_ref()?;
+        let mut lines = chat.lines(width, self.success());
+        if self.success() == Some(false) || chat.refused() {
+            lines.extend(self.render_detail_lines(width, McpToolCallRenderMode::Display));
+        } else if let Some(progress) = &self.progress {
+            lines.push(super::activity_preview::clipped_line(
+                Line::from(progress.clone()).dim(),
+                width,
+            ));
+        }
+        Some(lines)
     }
 
     fn success(&self) -> Option<bool> {
@@ -382,6 +423,9 @@ impl McpToolCallCell {
 
 impl HistoryCell for McpToolCallCell {
     fn tool_call_labels(&self) -> Vec<String> {
+        if let Some(chat) = &self.chat {
+            return vec![chat.summary()];
+        }
         let verb = match self.success() {
             Some(true) => "Called",
             Some(false) => "Failed",
@@ -400,7 +444,8 @@ impl HistoryCell for McpToolCallCell {
     }
 
     fn compact_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
-        self.compact_mcp_lines(width)
+        self.plugin_lines(width)
+            .unwrap_or_else(|| self.compact_mcp_lines(width))
     }
 
     fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
@@ -412,7 +457,8 @@ impl HistoryCell for McpToolCallCell {
     }
 
     fn display_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
-        self.render_hyperlink_lines(width, McpToolCallRenderMode::Display)
+        self.plugin_lines(width)
+            .unwrap_or_else(|| self.render_hyperlink_lines(width, McpToolCallRenderMode::Display))
     }
 
     fn transcript_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {

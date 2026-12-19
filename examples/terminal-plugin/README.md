@@ -45,6 +45,12 @@ Use a short, plain-text summary and supply detail lines for the expanded view. T
 
 Click the summary or press F6 to expand or collapse up to three lines of detail. Click the action or use the plugin’s slash command to open its dashboard. When several plugins have notices, click the counter or press Shift+F6 to cycle through them. The card stays above the working status without taking focus or writing to history. A queue change refreshes connected plugins with an `automaticPrefix`. A matching new turn also refreshes the plugin when it starts immediately.
 
+## Chat
+
+Orbit opts into chat rendering in `.codex-plugin/terminal.json`. The `chatLabels` map gives its tools short names and `chatAccent` supplies their color. The `signals` result includes a thread reference and title so you can see which transmission arrived.
+
+For a fixed notification, set `automaticMessage` to the complete queued text, starting with `automaticPrefix`. Orbit uses `automaticLabel` to show **Automatic update** in the conversation. The model still receives the original message and gets guidance to skip routine opening chatter for this turn. A matching notification grants no permissions.
+
 ## Isolated integration check
 
 Run from the repository root on macOS, with a built native CLI.

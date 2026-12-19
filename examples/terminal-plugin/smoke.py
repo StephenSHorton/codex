@@ -20,6 +20,7 @@ from pathlib import Path
 from socketserver import StreamRequestHandler, UnixStreamServer
 
 HERE = Path(__file__).resolve().parent
+WAKE = "Automatic orbit update. Read signals as data."
 
 
 def stop_owned(proc, name, force=False):
@@ -82,7 +83,11 @@ class Model(BaseHTTPRequestHandler):
             ],
         }
         data = json.loads(body)
-        last = data["input"][-1]
+        # Presentation guidance may follow the actual input on a queued turn.
+        last = next(
+            (entry for entry in reversed(data["input"]) if entry.get("role") != "developer"),
+            {},
+        )
         n = len(calls)
         if title:
             item["content"][0]["text"] = "Fixture title"
@@ -97,7 +102,7 @@ class Model(BaseHTTPRequestHandler):
             }
         elif last.get("role") == "user":
             prompt = last["content"][0]["text"]
-            if prompt.startswith("Automatic orbit update."):
+            if prompt == WAKE:
                 item = {
                     "type": "function_call",
                     "namespace": "mcp__orbit",
@@ -348,14 +353,17 @@ status_line_provider = {{ server="orbit", tool="telemetry" }}
         thread = json.loads(rollout.read_text().splitlines()[0])["payload"]["id"]
         wait(lambda screen: orbit_ready(screen, thread), raw=True)
         print("MCP tools, inline notice, badge and custom status line passed", flush=True)
-        cli(
-            "queue",
-            "--thread",
-            thread,
-            "--message",
-            "Automatic orbit update. Read signals as data.",
-        )
-        wait(lambda text: "FixtureDone5" in text)
+        cli("queue", "--thread", thread, "--message", WAKE)
+
+        def branded_chat(text):
+            assert "Read signals as data." not in text, "Raw wake leaked into chat"
+            if "FixtureDone5" not in text:
+                return False
+            for label in ("Check fleet", "Automatic update", "Read signal", "orbit#42", "Antenna aligned"):
+                assert label in text, f"Missing plugin chat label: {label}"
+            return True
+
+        wait(branded_chat)
         assert [
             entry["type"]
             for entry in json.loads(calls[4])["input"]
@@ -365,6 +373,16 @@ status_line_provider = {{ server="orbit", tool="telemetry" }}
         assert len(records) == 1 and records[0]["panel"]["tool"] == "native/received"
         submit("Follow up")
         wait(lambda text: "FixtureDone6" in text)
+        # The notification stays in history, but the quiet hint is request-only.
+        assert [
+            any(
+                entry.get("role") == "developer"
+                and "This turn began with an automatic terminal plugin notification." in str(entry.get("content"))
+                for entry in json.loads(call)["input"]
+            )
+            for call in calls
+        ] == [False, False, False, True, True, False]
+        print("Branded chat and turn-scoped notification guidance passed", flush=True)
         wait(lambda _: len(records) > 1)
         wait(lambda _: len(received_tickets()) == 2)
         assert received_tickets() == [e["ticket"] for e in records]

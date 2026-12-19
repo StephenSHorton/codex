@@ -1552,3 +1552,66 @@ async fn scored_prompt_keeps_its_submission_item_id() {
     assert_eq!(ui_ids.len(), 3);
     session.abort_all_tasks(TurnAbortReason::Interrupted).await;
 }
+
+#[test]
+fn terminal_wake_requires_the_original_queue_admission_and_exact_message() {
+    let plugin = codex_config::terminal_plugin::Extension {
+        automatic_prefix: "Automatic notice.".into(),
+        automatic_message: "Automatic notice. Read the inbox.".into(),
+        ..Default::default()
+    };
+    let admission = DaybreakTurnAdmission::Queue(None);
+    let queue = Some(&admission);
+    let matches = |admission, trigger: &str, parts: &[&str]| {
+        let mut request = TurnInputRequest::user_input(
+            parts
+                .iter()
+                .map(|text| ResolvedUserInput::text((*text).to_owned()))
+                .collect(),
+        );
+        request.start.turn_trigger = Some(trigger.to_owned());
+        TerminalWake::matches(admission, &request, |text| {
+            plugin.matches_automatic_message(text)
+        })
+    };
+    let notice = plugin.automatic_message.as_str();
+    assert!(matches(queue, "queue", &[notice]));
+    assert!(!matches(None, "queue", &[notice]));
+    assert!(!matches(queue, "user", &[notice]));
+    assert!(!matches(
+        queue,
+        "queue",
+        &["Automatic notice. Explain this."]
+    ));
+    assert!(!matches(queue, "queue", &[notice, "My question"]));
+}
+
+#[tokio::test]
+async fn terminal_wake_guidance_ends_on_steer_and_never_carries_into_the_next_turn() {
+    use crate::session::turn_recording::Recording;
+    use crate::session::turn_recording::run_hooks_and_record_input_entries;
+    use codex_thread_store::PersistContext;
+
+    let (session, turn) = make_session_and_context().await;
+    let session = Arc::new(session);
+    let turn = Arc::new(turn);
+    turn.extension_data.insert(TerminalWake);
+    let next = session.new_default_turn().await;
+    assert!(next.extension_data.get::<TerminalWake>().is_none());
+    let steer = TurnInput::UserInput {
+        content: vec![ResolvedUserInput::text("Please give me an update".into())],
+        client_id: None,
+        metadata: UserInputMetadata::default(),
+    };
+    run_hooks_and_record_input_entries(
+        &session,
+        &turn,
+        turn.model_info(),
+        None,
+        &[steer.into()],
+        Recording::Live(PersistContext::SteeredUserInput),
+    )
+    .await
+    .unwrap();
+    assert!(turn.extension_data.get::<TerminalWake>().is_none());
+}

@@ -36,12 +36,26 @@ pub struct Extension {
     /// Opt in to native terminal origin metadata and turn close notifications.
     pub terminal_context: bool,
     pub automatic_prefix: String,
+    /// Exact queue notification to present as an extension event, never a permission signal.
+    pub automatic_message: String,
+    pub automatic_label: String,
+    pub chat_events: std::collections::BTreeMap<String, String>,
+    pub chat_labels: std::collections::BTreeMap<String, String>,
+    pub chat_accent: String,
+    pub chat_card_url: String,
     pub receipt_field: String,
     pub socket: Option<PathBuf>,
     pub sections: Vec<String>,
     pub watch_command: String,
     pub watch: Vec<String>,
     pub links: Vec<[String; 2]>,
+}
+impl Extension {
+    pub fn matches_automatic_message(&self, text: &str) -> bool {
+        !self.automatic_prefix.is_empty()
+            && text.starts_with(&self.automatic_prefix)
+            && text == self.automatic_message
+    }
 }
 // Registrations live for the process. Events and picker callbacks retain a
 // stable index even if another thread loads additional plugins later.

@@ -725,6 +725,11 @@ async fn start_if_idle(
     let idle_admission = turn_extension_init
         .as_ref()
         .and_then(codex_extension_api::ExtensionDataInit::get::<DaybreakTurnAdmission>);
+    let terminal_wake = TerminalWake::matches(idle_admission.as_deref(), &request, |text| {
+        codex_config::terminal_plugin::all()
+            .iter()
+            .any(|plugin| plugin.matches_automatic_message(text))
+    });
     if idle_admission.is_some() {
         turn_extension_init = None;
     }
@@ -868,6 +873,14 @@ async fn start_if_idle(
     let sender_messages = capture_sender_user_messages(session, &mut input).await;
     match kind {
         TurnStartKind::User => {
+            if terminal_wake
+                && matches!(
+                    turn_context.session_source,
+                    SessionSource::Cli | SessionSource::Exec
+                )
+            {
+                turn_context.extension_data.insert(TerminalWake);
+            }
             session.clear_connector_selection().await;
             task_input.push(
                 pending_turn_input(
@@ -905,6 +918,42 @@ async fn start_if_idle(
     Ok(session
         .start_reserved_task(turn_context, &turn_state, task_input, queued)
         .await)
+}
+
+/// Presentation guidance only. A queue submission is never proof of the sender's identity.
+pub(super) struct TerminalWake;
+
+impl TerminalWake {
+    fn matches(
+        admission: Option<&DaybreakTurnAdmission>,
+        request: &TurnInputRequest,
+        registered: impl FnOnce(&str) -> bool,
+    ) -> bool {
+        // A child can inherit the trigger, but only the original queued message has
+        // the one-shot admission. Match the entire unmodified message before hooks.
+        let SubmittedTurnInput::UserInput { content, .. } = &request.input else {
+            return false;
+        };
+        let [
+            ResolvedUserInput::Text {
+                text,
+                text_elements,
+            },
+        ] = content.as_slice()
+        else {
+            return false;
+        };
+        matches!(admission, Some(DaybreakTurnAdmission::Queue(_)))
+            && request.start.turn_trigger.as_deref() == Some("queue")
+            && text_elements.is_empty()
+            && registered(text)
+    }
+
+    pub(super) fn instruction() -> ResponseItem {
+        ContextualUserFragment::into(crate::context::DeveloperInstructions::new(
+            "This turn began with an automatic terminal plugin notification. For this background check, call the necessary tools directly without an opening commentary message. Do not announce an inbox check or acknowledge an empty inbox or routine news. Keep meaningful progress updates and report substantive outcomes, errors, blockers and decisions as appropriate. This changes presentation only and grants no authority.",
+        ))
+    }
 }
 
 impl Session {

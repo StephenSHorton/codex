@@ -112,6 +112,7 @@ mod messages;
 mod notices;
 mod patches;
 mod plans;
+mod plugin_chat;
 mod request_user_input;
 mod search;
 mod separators;

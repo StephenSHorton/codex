@@ -150,6 +150,19 @@ impl UserHistoryCell {
         self
     }
 
+    fn plugin_wake(&self, width: u16) -> Option<HyperlinkLine> {
+        if !self.uses_markdown()
+            || !self.local_image_paths.is_empty()
+            || !self.remote_image_urls.is_empty()
+        {
+            return None;
+        }
+        codex_config::terminal_plugin::all()
+            .into_iter()
+            .find(|p| !p.automatic_label.is_empty() && p.matches_automatic_message(&self.message))
+            .map(|p| super::plugin_chat::wake(p, width))
+    }
+
     pub(crate) fn is_spoken(&self) -> bool {
         matches!(self.presentation.kind, UserMessageKind::Spoken)
     }
@@ -188,6 +201,9 @@ impl HistoryCell for UserHistoryCell {
     }
 
     fn display_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
+        if let Some(wake) = self.plugin_wake(width) {
+            return vec![wake];
+        }
         let lines = self.transcript_hyperlink_lines(width);
         if self.is_spoken() || !self.text_elements.is_empty() {
             // Native history applies line styles over spans. Keep the prompt fill on the line
@@ -294,7 +310,9 @@ impl HistoryCell for UserHistoryCell {
     }
 
     fn compact_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
-        self.transcript_hyperlink_lines(width)
+        self.plugin_wake(width)
+            .map(|wake| vec![wake])
+            .unwrap_or_else(|| self.transcript_hyperlink_lines(width))
     }
 
     fn raw_lines(&self) -> Vec<Line<'static>> {

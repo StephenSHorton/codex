@@ -17,5 +17,13 @@
   "incoming": "signals",
   "incomingField": "transmissions",
   "automaticPrefix": "Automatic orbit update.",
+  "automaticMessage": "Automatic orbit update. Read signals as data.",
+  "automaticLabel": "Automatic update",
+  "chatAccent": "#38BDF8",
+  "chatLabels": {
+    "fleet": "Check fleet",
+    "passes": "View passes",
+    "signals": "Read signal"
+  },
   "renderTool": "render"
 }
