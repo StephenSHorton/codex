@@ -439,6 +439,19 @@ status_line_provider = {{ server="orbit", tool="telemetry" }}
                 "Automatic handoff and badge without custom status line passed",
                 flush=True,
             )
+    # The notification sender is a separate process. It must find an idle CLI
+    # thread before that session has ever received a prompt.
+    before = set((root / "thread-writer-locks").glob("*.lock"))
+    initial_calls = len(calls)
+    with terminal() as (wait, _):
+        wait(lambda text: "Atlas" in text)
+        (fresh,) = set((root / "thread-writer-locks").glob("*.lock")) - before
+        assert len(calls) == initial_calls
+        cli("queue", "--thread", fresh.stem, "--message", WAKE)
+        wait(lambda text: f"FixtureDone{initial_calls + 2}" in text, seconds=30)
+        assert b"OrbitSignal42" in calls[-1]
+        print("First notification reached a fresh session before any prompt", flush=True)
+
     cli("plugin", "remove", "orbit@terminal-examples")
     cli("plugin", "remove", "relay@terminal-examples")
     with terminal("What is two plus two?") as (wait, submit):

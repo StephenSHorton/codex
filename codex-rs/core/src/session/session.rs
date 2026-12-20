@@ -2279,6 +2279,20 @@ impl Session {
                     session_configuration.environments.clone(),
                 )
                 .await;
+            // A notification plugin can invoke `codex queue` from a separate process
+            // as soon as it sees this thread. Persist the session header before then
+            // so the queue can resolve it even before the first user message.
+            if matches!(initial_history, InitialHistory::New)
+                && matches!(session_configuration.session_source, SessionSource::Cli)
+                && !config.ephemeral
+                && codex_config::terminal_plugin::all().iter().any(|plugin| {
+                    plugin.matches_automatic_message(&plugin.automatic_message)
+                        && mcp_server_names.contains(&plugin.server)
+                        && mcp_server_names.contains(&plugin.renderer)
+                })
+            {
+                sess.ensure_rollout_materialized(PersistContext::Standard).await;
+            }
             let events = std::iter::once(Event {
                 id: INITIAL_SUBMIT_ID.to_owned(),
                 msg: EventMsg::SessionConfigured(SessionConfiguredEvent {
